@@ -1,0 +1,59 @@
+{
+  "name": "dsh-telepathy",
+  "version": "0.1.0",
+  "private": false,
+  "description": "心有灵犀：DSH 输入框内联预测，猜你下一句想说什么",
+  "license": "MIT",
+  "author": "raydoomed",
+  "homepage": "https://github.com/raydoomed/dsh-telepathy#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/raydoomed/dsh-telepathy.git"
+  },
+  "bugs": {
+    "url": "https://github.com/raydoomed/dsh-telepathy/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "composer",
+    "autocomplete"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./dist/host/index.js",
+    "./client": "./dist/client/client.js"
+  },
+  "files": [
+    "dist",
+    "assets",
+    "docs",
+    "cordis.patch.yml",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

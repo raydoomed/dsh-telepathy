@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 332" width="1200" height="332" role="img" aria-label="心有灵犀怎么工作：你在打、它接着写、按 Tab 落下">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#5C5C7C"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="332" rx="18" fill="#0C0C14"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="330.5" rx="17.5" fill="none" stroke="#242438" stroke-width="1.5"/>
+
+  <!-- 01 你在打字：只有状态胶囊 -->
+  <g transform="translate(24 26)">
+    <text x="2" y="16" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="15" fill="#8A8AA8">01 · 你在打字</text>
+
+    <rect x="2" y="34" width="128" height="22" rx="11" fill="#1B1B26" stroke="#33334A"/>
+    <circle cx="16" cy="45" r="3.4" fill="#E0A84C"/>
+    <text x="26" y="49.5" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="11" fill="#9E9EBE">心有灵犀 · 在想</text>
+
+    <rect x="0" y="70" width="340" height="126" rx="16" fill="#15151E" stroke="#2C2C40"/>
+    <text x="18" y="116" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="19" fill="#EFEFF9">明天下午三点</text>
+    <rect x="18" y="126" width="2.5" height="24" rx="1.2" fill="#8B5CF6"/>
+
+    <rect x="16" y="164" width="62" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="26" y="178" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#8A8AA8">操控 已关</text>
+    <rect x="84" y="164" width="86" height="20" rx="10" fill="#1F1F2B" stroke="#3A3A55"/>
+    <text x="94" y="178" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#9E9EBE">记忆 · 智能</text>
+    <rect x="176" y="164" width="70" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="186" y="178" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#8A8AA8">完全权限</text>
+    <circle cx="256" cy="174" r="8" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="252" y="178" font-family="Segoe UI, sans-serif" font-size="12" fill="#8A8AA8">+</text>
+    <text x="322" y="179" font-family="Cascadia Code, Consolas, monospace" font-size="11" fill="#7C7C99">↵</text>
+  </g>
+
+  <line x1="380" y1="150" x2="418" y2="150" stroke="#4E4E6C" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+
+  <!-- 02 它接上没打完的半句：胶囊与会话同一行 -->
+  <g transform="translate(430 26)">
+    <text x="2" y="16" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="15" fill="#8A8AA8">02 · 它接上你没打完的那半句</text>
+
+    <rect x="2" y="34" width="128" height="22" rx="11" fill="#1B1B26" stroke="#33334A"/>
+    <circle cx="16" cy="45" r="3.4" fill="#E0A84C"/>
+    <text x="26" y="49.5" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="11" fill="#9E9EBE">心有灵犀 · 在想</text>
+
+    <rect x="136" y="32" width="196" height="26" rx="13" fill="#232332" stroke="#3E3E58"/>
+    <text x="150" y="49.5" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#9E9EBE">↳</text>
+    <text x="160" y="49.5" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="13" fill="#D8D8EC">和产品过一下改版…</text>
+    <rect x="296" y="36" width="30" height="18" rx="4" fill="#2C2C42" stroke="#42425E"/>
+    <text x="301" y="49" font-family="Cascadia Code, Consolas, monospace" font-size="10" fill="#BFBFD4">Tab</text>
+
+    <rect x="0" y="70" width="340" height="126" rx="16" fill="#15151E" stroke="#2C2C40"/>
+    <text x="18" y="116" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="19" fill="#EFEFF9">明天下午三点</text>
+    <rect x="18" y="126" width="2.5" height="24" rx="1.2" fill="#8B5CF6"/>
+
+    <rect x="16" y="164" width="62" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="26" y="178" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#8A8AA8">操控 已关</text>
+    <rect x="84" y="164" width="86" height="20" rx="10" fill="#1F1F2B" stroke="#3A3A55"/>
+    <text x="94" y="178" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#9E9EBE">记忆 · 智能</text>
+    <rect x="176" y="164" width="70" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="186" y="178" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#8A8AA8">完全权限</text>
+    <circle cx="256" cy="174" r="8" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="252" y="178" font-family="Segoe UI, sans-serif" font-size="12" fill="#8A8AA8">+</text>
+    <text x="322" y="179" font-family="Cascadia Code, Consolas, monospace" font-size="11" fill="#7C7C99">↵</text>
+  </g>
+
+  <line x1="786" y1="150" x2="824" y2="150" stroke="#4E4E6C" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+
+  <!-- 03 按 Tab，它成了你自己的话 -->
+  <g transform="translate(836 26)">
+    <text x="2" y="16" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="15" fill="#8A8AA8">03 · 按 Tab，它成了你自己的话</text>
+
+    <rect x="2" y="34" width="128" height="22" rx="11" fill="#1B1B26" stroke="#33334A"/>
+    <circle cx="16" cy="45" r="3.4" fill="#4ADE80"/>
+    <text x="26" y="49.5" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="11" fill="#9E9EBE">心有灵犀 · 待命</text>
+
+    <rect x="0" y="70" width="340" height="126" rx="16" fill="#15151E" stroke="#2C2C40"/>
+    <text x="18" y="106" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="19" fill="#EFEFF9">明天下午三点</text>
+    <text x="18" y="134" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="19" fill="#C4B5FD">和产品过一下改版方案</text>
+    <rect x="18" y="142" width="2.5" height="18" rx="1.2" fill="#8B5CF6"/>
+
+    <rect x="16" y="164" width="62" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="26" y="178" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#8A8AA8">操控 已关</text>
+    <rect x="84" y="164" width="86" height="20" rx="10" fill="#1F1F2B" stroke="#3A3A55"/>
+    <text x="94" y="178" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#9E9EBE">记忆 · 智能</text>
+    <rect x="176" y="164" width="70" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="186" y="178" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#8A8AA8">完全权限</text>
+    <circle cx="256" cy="174" r="8" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="252" y="178" font-family="Segoe UI, sans-serif" font-size="12" fill="#8A8AA8">+</text>
+    <text x="322" y="179" font-family="Cascadia Code, Consolas, monospace" font-size="11" fill="#7C7C99">↵</text>
+  </g>
+
+  <text x="600" y="248" text-anchor="middle" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="17" fill="#CFCFE6">续写浮在输入框上方、和状态胶囊同一行；不覆盖你的字，也不挡发送键。</text>
+  <text x="600" y="282" text-anchor="middle" font-family="Cascadia Code, Consolas, monospace" font-size="14" fill="#8080A0">本会话对话 + 长期记忆 + 你配置的模型 · Tab 落字 · Esc 丢弃</text>
+</svg>

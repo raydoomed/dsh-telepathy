@@ -1,0 +1,12 @@
+# 依赖与构建缓存
+node_modules/
+.pnpm-store/
+
+# 开发期专用：单测、冒烟与本地调试产物，不进库（本机保留）
+test/
+.agents/
+
+# 系统杂物
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,319 @@
+/**
+ * The prediction store: one per page, framework free.
+ *
+ * The React entry may remount freely (a session switch remounts the overlay);
+ * the store survives so the debounce timer, the in-flight request and the
+ * accepted hint are never duplicated per session.
+ */
+import { LIMITS, ROUTES, cleanPrediction, clipDraft } from '../shared/protocol.js'
+
+const DEBOUNCE_MS = 280
+
+/**
+ * @param {{
+ *   fetchImpl?: (input: string, init?: object) => Promise<any>,
+ *   endpoint?: string,
+ *   debounceMs?: number,
+ * }} [options]
+ */
+export function createStore(options = {}) {
+  const fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init))
+  const endpoint = options.endpoint ?? ROUTES.predict
+  const streamEndpoint = options.streamEndpoint ?? ROUTES.stream
+  const debounceMs = options.debounceMs ?? DEBOUNCE_MS
+
+  const listeners = new Set()
+  let prediction = ''
+  let draftAtRequest = ''
+  let asking = false
+  let error = false
+  let timer = null
+  let controller = null
+  /** The newest draft that arrived while a request was in flight. */
+  let queuedDraft = null
+  let accept = null // { insertText?, setDraft? }
+  let announced = false
+  /** Session the composer belongs to; only used for the mount heartbeat. */
+  let sessionId = null
+  /** Sentences the user finished in this window, newest last. */
+  let history = []
+  let lastDraft = ''
+
+  function emit() {
+    for (const listener of listeners) listener()
+  }
+
+  function cancelRequest() {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+    if (controller !== null) {
+      controller.abort()
+      controller = null
+    }
+    // `request`'s finally cannot see this request as current any more, so the
+    // thinking state has to be dropped here or it would stay on forever.
+    if (asking) {
+      asking = false
+      emit()
+    }
+  }
+
+  function clear() {
+    cancelRequest()
+    if (prediction === '' && draftAtRequest === '') return
+    prediction = ''
+    draftAtRequest = ''
+    emit()
+  }
+
+  function schedule(text) {
+    const draft = clipDraft(text)
+    if (draft === '') {
+      clear()
+      return
+    }
+    if (draft === draftAtRequest) return
+    if (timer !== null) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = null
+      void request(draft)
+    }, debounceMs)
+  }
+
+  async function request(draft) {
+    if (asking && controller !== null) {
+      // Typing during a prediction must not throw the answer away: the finish
+      // is often one keystroke from done. Queue the newest draft instead and
+      // let the in-flight request finish; it only paints if the draft still
+      // begins with what it was asked about.
+      queuedDraft = draft
+      return
+    }
+    const current = new AbortController()
+    controller = current
+    draftAtRequest = draft
+    asking = true
+    emit()
+    try {
+      const response = await fetchImpl(streamEndpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ draft, history, sessionId }),
+        signal: current.signal,
+      })
+      if (controller !== current) return
+      // Older hosts, proxies that buffer, or a body-less response: one shot.
+      if (!response.ok || !response.body || typeof response.body.getReader !== 'function') {
+        await requestOnce(draft, current)
+        return
+      }
+      await readFrames(response.body, draft, current)
+      if (controller === current) error = false
+    } catch (failure) {
+      // A cancelled prediction is not a failure; anything else means the
+      // plugin could not reach its host, which the status chip says plainly.
+      if (controller === current && failure?.name !== 'AbortError') error = true
+    } finally {
+      if (controller === current) {
+        controller = null
+        asking = false
+        const next = queuedDraft
+        queuedDraft = null
+        if (next !== null && next === lastDraft.trimEnd()) {
+          void request(next)
+        } else {
+          emit()
+        }
+      }
+    }
+  }
+
+  /** Is the answer still about what the user is typing right now? */
+  function stillRelevant(draft) {
+    const current = lastDraft.trimEnd()
+    return current === draft || current.startsWith(draft)
+  }
+
+  /** Apply one SSE frame; returns false when the stream should stop. */
+  function applyFrame(frame, draft, current) {
+    if (controller !== current) return false
+    if (!stillRelevant(draft)) return false
+    const line = frame.split('\n').find((candidate) => candidate.startsWith('data: '))
+    if (line === undefined) return true
+    let payload
+    try {
+      payload = JSON.parse(line.slice(6))
+    } catch {
+      return true
+    }
+    if (typeof payload?.text === 'string') {
+      // Partial text is cleaned the same way as the final answer, so a frame
+      // can never paint quotes or a repeated prefix.
+      prediction = cleanPrediction(payload.text, draft)
+      emit()
+    }
+    if (typeof payload?.prediction === 'string') {
+      prediction = payload.prediction.length > LIMITS.maxPrediction ? '' : payload.prediction
+      emit()
+    }
+    return true
+  }
+
+  async function readFrames(stream, draft, current) {
+    const reader = stream.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) return
+      buffer += decoder.decode(value, { stream: true })
+      let cut = buffer.indexOf('\n\n')
+      while (cut > -1) {
+        const frame = buffer.slice(0, cut)
+        buffer = buffer.slice(cut + 2)
+        applyFrame(frame, draft, current)
+        if (controller !== current) {
+          void reader.cancel().catch(() => {})
+          return
+        }
+        cut = buffer.indexOf('\n\n')
+      }
+    }
+  }
+
+  async function requestOnce(draft, current) {
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ draft, history, sessionId }),
+      signal: current.signal,
+    })
+    if (!response.ok) return
+    const payload = await response.json()
+    if (controller !== current) return
+    const text = typeof payload?.prediction === 'string' ? payload.prediction : ''
+    prediction = text.length > LIMITS.maxPrediction ? '' : text
+    emit()
+  }
+
+  return {
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+
+    snapshot() {
+      return { prediction, pending: timer !== null, asking, error, draft: lastDraft }
+    },
+
+    /** Called on every draft change from the composer. */
+    onDraft(text) {
+      const raw = String(text ?? '')
+      const trimmed = raw.trimEnd()
+      // The composer emptying means the user sent (or cleared) a message: keep
+      // the finished sentence as the voice to continue in.
+      if (trimmed === '' && lastDraft.trim().length >= 8) {
+        const finished = lastDraft.trim().slice(0, LIMITS.historyChars)
+        history = [...history, finished].slice(-LIMITS.historyMessages)
+      }
+      lastDraft = raw
+      if (trimmed !== draftAtRequest) {
+        prediction = ''
+        draftAtRequest = ''
+        emit()
+      }
+      schedule(trimmed)
+    },
+
+    /** Register the composer's write actions (the component owns them). */
+    setAccept(actions) {
+      const insertText = typeof actions?.insertText === 'function' ? actions.insertText : null
+      const setDraft = typeof actions?.setDraft === 'function' ? actions.setDraft : null
+      const capture = typeof actions?.capture === 'function' ? actions.capture : null
+      accept = insertText === null && setDraft === null ? null : { insertText, setDraft, capture }
+    },
+
+    /** Bind the store to the session whose composer it serves. */
+    setSessionId(next) {
+      const value = typeof next === 'string' && next !== '' ? next : null
+      if (value === sessionId) return
+      sessionId = value
+      history = []
+      lastDraft = ''
+      clear()
+    },
+
+    /** Put the visible hint into the composer; reports what actually happened. */
+    accept() {
+      if (prediction === '' || accept === null) {
+        report('accept', { ok: false, reason: prediction === '' ? 'no-hint' : 'no-actions' })
+        return false
+      }
+      const text = prediction
+      const base = lastDraft
+      prediction = ''
+      draftAtRequest = ''
+      emit()
+      try {
+        if (accept.insertText !== null) {
+          // insertText is revision-CAS: it needs the span captured from the
+          // live editor. Without a usable span it would throw, so fall through
+          // to the setDraft fallback instead of swallowing an exception.
+          const span = accept.capture === null ? undefined : accept.capture()
+          if (span !== undefined && typeof span?.draftRev === 'number') {
+            const inserted = accept.insertText(text, span)
+            report('accept', { ok: inserted !== false, via: 'insertText', inserted: inserted !== false })
+            if (inserted !== false) return true
+          }
+        }
+      } catch (error) {
+        report('accept', { ok: false, via: 'insertText', error: String(error && error.message ? error.message : error) })
+      }
+      try {
+        if (accept.setDraft !== null) {
+          accept.setDraft(base + text)
+          report('accept', { ok: true, via: 'setDraft' })
+          return true
+        }
+      } catch (error) {
+        report('accept', { ok: false, via: 'setDraft', error: String(error && error.message ? error.message : error) })
+      }
+      return false
+    },
+
+    /** Ship one diagnostic event to the host (best effort, never throws). */
+    report(kind, detail) {
+      report(kind, detail)
+    },
+
+    dismiss: clear,
+
+    /** One heartbeat per page, so the host can prove the entry is live. */
+    announce(sessionKey) {
+      if (announced) return
+      announced = true
+      const key = typeof sessionKey === 'string' ? sessionKey : sessionId
+      fetchImpl(ROUTES.ping, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: typeof key === 'string' ? key : null }),
+      }).catch(() => {})
+    },
+
+    dispose: cancelRequest,
+  }
+
+  function report(kind, detail) {
+    try {
+      fetchImpl(ROUTES.diag, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind, ...detail }),
+      }).catch(() => {})
+    } catch {
+      // Diagnostics must never break typing.
+    }
+  }
+}

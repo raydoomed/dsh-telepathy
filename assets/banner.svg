@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="心有灵犀 dsh-telepathy">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0B0B12"/>
+      <stop offset="1" stop-color="#151024"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7C9BFF"/>
+      <stop offset="0.55" stop-color="#8B5CF6"/>
+      <stop offset="1" stop-color="#F472B6"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.16" cy="0.32" r="0.55">
+      <stop offset="0" stop-color="#6D5BFF" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#6D5BFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="0.94" cy="0.9" r="0.5">
+      <stop offset="0" stop-color="#F472B6" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#F472B6" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="300" rx="20" fill="url(#bg)"/>
+  <rect width="1200" height="300" rx="20" fill="url(#glow)"/>
+  <rect width="1200" height="300" rx="20" fill="url(#glow2)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="298.5" rx="19.5" fill="none" stroke="#26263A" stroke-width="1.5"/>
+
+  <g transform="translate(78 110)">
+    <circle cx="0" cy="30" r="36" fill="#101019" stroke="#25253A"/>
+    <g transform="translate(-32 -2)">
+      <path d="M20 13C31 21 31 43 20 51" fill="none" stroke="url(#accent)" stroke-width="6" stroke-linecap="round"/>
+      <path d="M44 13C33 21 33 43 44 51" fill="none" stroke="url(#accent)" stroke-width="6" stroke-linecap="round" opacity="0.5"/>
+      <circle cx="32" cy="32" r="4.6" fill="url(#accent)"/>
+    </g>
+  </g>
+
+  <text x="188" y="146" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="56" font-weight="700" fill="#F5F5FB" letter-spacing="2">心有灵犀</text>
+  <text x="190" y="184" font-family="Cascadia Code, Consolas, monospace" font-size="20" fill="#9C9CBB">dsh-telepathy</text>
+  <text x="190" y="238" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="20" fill="#CFCFE4">猜你下一句想说什么。</text>
+
+  <g transform="translate(770 84)">
+    <rect x="2" y="0" width="118" height="22" rx="11" fill="#1C1C28" stroke="#33334A"/>
+    <circle cx="15" cy="11" r="3.2" fill="#E0A84C"/>
+    <text x="24" y="15.5" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="10.5" fill="#A0A0C0">心有灵犀 · 在想</text>
+
+    <rect x="126" y="-2" width="224" height="26" rx="13" fill="#232332" stroke="#3E3E58"/>
+    <text x="140" y="15.5" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="10" fill="#9E9EBE">↳</text>
+    <text x="150" y="15.5" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="12.5" fill="#D8D8EC">和产品过一下改版方案</text>
+    <rect x="314" y="2" width="30" height="18" rx="4" fill="#2C2C42" stroke="#42425E"/>
+    <text x="319" y="15" font-family="Cascadia Code, Consolas, monospace" font-size="10" fill="#BFBFD4">Tab</text>
+
+    <rect x="2" y="34" width="348" height="118" rx="16" fill="#15151E" stroke="#2C2C40"/>
+    <text x="20" y="78" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="20" fill="#EFEFF9">明天下午三点</text>
+    <rect x="20" y="88" width="2.5" height="24" rx="1.2" fill="#8B5CF6"/>
+
+    <rect x="20" y="118" width="60" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="29" y="132" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="9.5" fill="#8A8AA8">操控 已关</text>
+    <rect x="86" y="118" width="84" height="20" rx="10" fill="#1F1F2B" stroke="#3A3A55"/>
+    <text x="95" y="132" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="9.5" fill="#9E9EBE">记忆 · 智能</text>
+    <rect x="176" y="118" width="68" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="185" y="132" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="9.5" fill="#8A8AA8">完全权限</text>
+    <text x="318" y="133" font-family="Cascadia Code, Consolas, monospace" font-size="11" fill="#8A8AA8">↵</text>
+  </g>
+</svg>
