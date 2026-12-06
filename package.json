@@ -1,6 +1,6 @@
 {
   "name": "dsh-telepathy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": false,
   "description": "心有灵犀：DSH 输入框内联预测，猜你下一句想说什么",
   "license": "MIT",

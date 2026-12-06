@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 — 2026-12-06
+
+面板元数据修复：`package.json` 的 `exports` 补上 `./package.json`。此前清单读不到，插件列表里只能显示包名，`icon` 与 `description` 都不生效。
+
 ## 0.1.0 — 2026-12-05
 
 首个版本，包含：
