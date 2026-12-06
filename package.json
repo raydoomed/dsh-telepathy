@@ -25,7 +25,9 @@
   },
   "exports": {
     ".": "./dist/host/index.js",
-    "./client": "./dist/client/client.js"
+    "./client": "./dist/client/client.js",
+    "./icon": "./assets/icon.png",
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
@@ -55,5 +57,6 @@
         "@deepseek-ai/dsh-client-ui-conversation"
       ]
     }
-  }
+  },
+  "icon": "./assets/icon.png"
 }
