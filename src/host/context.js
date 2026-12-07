@@ -522,6 +522,8 @@ export function readMemory(rootDir = memoryRoot(), options = {}) {
   }
 
   records.sort(compareRecords)
+  const quota = Array.isArray(options.quota) && options.quota.length > 0 ? options.quota : MEMORY_QUOTA
+  const maxPerType = options.maxPerType ?? MEMORY_MAX_PER_TYPE
 
   const picked = []
   const byType = new Map()
@@ -532,7 +534,7 @@ export function readMemory(rootDir = memoryRoot(), options = {}) {
   }
   const taken = new Set()
 
-  for (const slot of MEMORY_QUOTA) {
+  for (const slot of quota) {
     for (const record of records) {
       if (countOf(slot.type) >= slot.lines) break
       if (record.type !== slot.type || taken.has(record)) continue
@@ -544,7 +546,7 @@ export function readMemory(rootDir = memoryRoot(), options = {}) {
   for (const record of records) {
     if (picked.length >= limit) break
     if (taken.has(record)) continue
-    if (countOf(record.type) >= MEMORY_MAX_PER_TYPE) continue
+    if (countOf(record.type) >= maxPerType) continue
     taken.add(record)
     take(record)
   }
@@ -575,19 +577,31 @@ export function createContextReader({
   memoryDb = memoryDbPath(),
   memoryPaths = [],
   memoryLimit = CONTEXT_LIMITS.memoryLines,
+  memoryChars = CONTEXT_LIMITS.memoryLineChars,
+  quota = MEMORY_QUOTA,
+  maxPerType = MEMORY_MAX_PER_TYPE,
+  messages = CONTEXT_LIMITS.messages,
+  messageChars = CONTEXT_LIMITS.messageChars,
   cacheMs = CONTEXT_LIMITS.cacheMs,
 } = {}) {
   let memoryCache = { at: 0, lines: [] }
   return {
     conversation(sessionId) {
-      return readConversation(sessions, sessionId)
+      return readConversation(sessions, sessionId, { messages, messageChars })
     },
     memory() {
       const now = Date.now()
       if (now - memoryCache.at < cacheMs) return memoryCache.lines
       memoryCache = {
         at: now,
-        lines: readMemory(memoryDir, { dbPath: memoryDb, paths: memoryPaths, limit: memoryLimit }),
+        lines: readMemory(memoryDir, {
+          dbPath: memoryDb,
+          paths: memoryPaths,
+          limit: memoryLimit,
+          chars: memoryChars,
+          quota,
+          maxPerType,
+        }),
       }
       return memoryCache.lines
     },

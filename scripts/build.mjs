@@ -24,6 +24,9 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node22',
+  // The settings schema comes from the host's own copy; bundling a second one
+  // would make the form and the loader disagree about which schema is live.
+  external: ['@deepseek-ai/schemastery'],
 })
 
 await build({

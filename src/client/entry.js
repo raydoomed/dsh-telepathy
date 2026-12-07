@@ -14,6 +14,7 @@ import { createStore } from './store.js'
 import { createHint } from './hint.js'
 import { installKeys } from './keys.js'
 import { resolveSessionId } from './session.js'
+import { createSettingsPage } from './settings.js'
 
 window.__ModuleLoader__.load({
   id: 'dsh-telepathy',
@@ -36,6 +37,21 @@ window.__ModuleLoader__.load({
           ),
         )
         ctx.effect(() => installKeys(store))
+
+        // One page in DSH settings; the values live in the plugin's own config
+        // entry, so this is where the user tunes the feature.
+        const SettingsPage = createSettingsPage(React, () => ctx.get('configForms'))
+        ctx.slots.inject('settings.section', () =>
+          ctx.slots.register(
+            {
+              name: 'settings.section',
+              id: 'dsh-telepathy',
+              order: 45,
+              label: () => '心有灵犀',
+            },
+            SettingsPage,
+          ),
+        )
       },
     }
   },

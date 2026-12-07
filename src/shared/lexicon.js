@@ -114,3 +114,24 @@ export const MEMORY_QUOTA = [
 
 /** One type may not take more than this many lines while others wait. */
 export const MEMORY_MAX_PER_TYPE = 4
+
+/** The quota as the settings field shows it: `type:lines` pairs, comma separated. */
+export const DEFAULT_QUOTA = MEMORY_QUOTA.map((slot) => `${slot.type}${slot.lines}`).join(',')
+
+/**
+ * Parse the settings string back into slots. Accepts `persona1` or `persona:1`,
+ * ignores junk, and falls back to the shipped quota when nothing parses.
+ * @returns {{ type: string, lines: number }[]}
+ */
+export function parseQuota(text) {
+  if (typeof text !== 'string' || text.trim() === '') return [...MEMORY_QUOTA]
+  const slots = []
+  for (const chunk of text.split(',')) {
+    const match = /^\s*([a-z_]+)\s*[:=]?\s*(\d+)\s*$/i.exec(chunk)
+    if (!match) continue
+    const lines = Number(match[2])
+    if (!Number.isFinite(lines) || lines < 0) continue
+    slots.push({ type: match[1].toLowerCase(), lines: Math.trunc(lines) })
+  }
+  return slots.length > 0 ? slots : [...MEMORY_QUOTA]
+}

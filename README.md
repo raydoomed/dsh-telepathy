@@ -4,7 +4,7 @@
 
 <p align="center"><code>dsh-telepathy</code> · DSH 输入框插件</p>
 
-在 DSH 的输入框里，猜你下一句想说什么，替你写完。打一半停下来，输入框上沿浮出一条浅色续写；**Tab 接受，Esc 丢掉**，不打断手上的字。
+在 DSH 的输入框里，猜你下一句想说什么，替你写完。打一半停下来，输入框卡片顶部的页眉行浮出一条浅色续写；**Tab 接受，Esc 丢掉**，不打断手上的字。
 
 默认场景是**全新安装的 DSH**：不依赖记忆插件、不建索引。它看三件事——你这一句已经打了什么、这段会话已经聊了什么、以及本机已有的长期记忆文件（有就读，没有就算了）。
 
@@ -21,9 +21,9 @@
 - **草稿**：输入框里你正在写的那一句——它已经泄露出你打算说什么，模型要做的是把这句话背后的意思补完。
 - **本会话对话**：客户端把当前会话 id 发给宿主，宿主用 `sessions.get(id).deriveMessages()` 读最近 6 条 user/assistant 消息（每条 400 字）；取不到会话就跳过。
 - **长期记忆**：本机有什么读什么，四种落盘形态都认，不要求你装某个特定的记忆插件。① `*.memory.md`（prime-memory 一类）：`~/.dsh/memory/memories/<type>/` 下所有类型目录，跳过 `retired`、`.disable` 与 `_index.md`；② 普通 Markdown：`MEMORY.md`、`memory.md` 以及任何 `memory/` 目录下的 `.md`，按块/条目拆开；③ JSONL：`*.jsonl`，取 `text`/`content`/`body`/`memory`/`note`/`value`/`summary` 字段；④ SQLite：`memory.db`、`ltm.db` 等，兼容 `memories`、`l1_records`、`memory_entries` 等表（只读打开、不写不锁）。默认在 `~/.dsh`、`~/.dsh/memory`、当前项目的 `.dsh/memory`、`.dsh-meow`、`.plugins/memory` 下找，也可以用 `config.memoryPaths` 额外指定目录。几路结果按正文去重后统一排序：12 个座位按场景分——`persona`、`user_communication`、`user_behavior`、`user_hobby`、`work_method`、`work_artifact`、`tool_experience`、`episodic` 各 1 条，`instruction`、`work_fact` 各 2 条；某类没有内容就空着，剩下的名额按最高优先级补满，同一类型最多 4 条；每条前面带 `[类型]`、单条最多 200 字。60 秒缓存一次。
-- **插件自身的事实**：名字、记忆 12 行、会话 6 条、三种记忆来源、续写 120 字、当前模型——这几条由代码直接拼进提示词，不依赖记忆库。所以「记忆行数上限是」这类自指的草稿，它知道该往哪个方向接（模型强的时候直接补「12 行」，弱的时候至少补成「多少行」而不是空）。
+- **插件自身的事实**：名字、记忆 12 行、会话 6 条、四种记忆来源、当前续写上限、当前模型——这几条由代码直接拼进提示词，不依赖记忆库。所以「记忆行数上限是」这类自指的草稿，它知道该往哪个方向接（模型强的时候直接补「12 行」，弱的时候至少补成「多少行」而不是空）。
 - **提示词**：先复述草稿想表达什么，再补「草稿之后要打的字」；要求它猜**内容与意图**（结合本会话与长期记忆），不是模仿语气；一句已经完整就返回空。
-- **清洗**：单行、去首尾引号、去掉与草稿重叠的部分、超过 120 字不画；模型把「不用补全」写成一句话时，整段丢弃。
+- **清洗**：单行、去首尾引号、去掉与草稿重叠的部分、超过续写上限不画；模型把「不用补全」写成一句话时，整段丢弃。
 
 空结果不会画提示。宿主不在线、模型抽风、超时 12 秒——一律安静失败，输入框和原生完全一样。
 
@@ -31,11 +31,12 @@
 
 | 操作 | 结果 |
 | --- | --- |
-| 打字停顿约 280ms | 请求一次预测，续写淡入输入框上沿 |
-| `Tab` | 把续写接到草稿末尾（`inputActions.insertText`，可 undo），提示消失 |
-| `Esc` | 只丢提示，不吞键，也不改草稿 |
+| 停手约 2 秒（最低 1 秒，可在设置页改） | 请求一次预测，续写淡入输入框上沿 |
+| `Tab`（焦点在输入框里） | 把续写接到草稿末尾（`inputActions.insertText`，可 undo），提示消失；输入框外的 Tab 照常移焦 |
+| `Esc`（光标在输入框里） | 丢掉提示，不吞键，也不改草稿；光标在模型/权限等按钮上时，Esc 归按钮（例如先关模型菜单） |
 | 继续打字 | 旧提示立刻消失，重新计时 |
 | 点提示条 | 等同 `Tab` |
+| 拼音合成期间（`compositionstart`–`compositionend`） | 不计时、不发请求；正在跑的那次直接取消，避免旧字上屏 |
 | 草稿短于 4 字 / 以 `/` 开头 / 句中正在输入 `/` 命令 | 不发请求（把 Tab 让给命令菜单） |
 | 草稿已经说完（`。！？!?…` 收尾） | 直接不请求：完整句子之后该猜的是「下一句想说什么」，缺少语境时那是噪音 |
 | 草稿是对助手说的（`帮我…`/`请…`/`please…` 开头） | 直接不请求：那是要发出去的请求，不是要补的句子 |
@@ -72,7 +73,7 @@ scripts/build.mjs         esbuild：host→ESM，client→IIFE
 | `POST /dsh-telepathy/ping` | 客户端条目挂载心跳 |
 | `GET /dsh-telepathy/diag` | 客户端上报的 `tab`/`accept` 事件，用于核对 Tab 是否真的接管 |
 
-客户端优先走 `/stream`，边到边画；宿主或代理不支持流式时自动退回 `/predict`，行为一致。
+客户端优先走 `/stream`，边到边画；宿主或代理不支持流式时自动退回 `/predict`，两条路径都按设置页的「续写上限」截断，行为一致。
 
 `model` 可以临时换一个模型做对比，例如 `{"model": "opencode-go/glm-5.3-flash"}`；不传则跟随 DSH 当前默认模型。
 
@@ -83,11 +84,9 @@ curl -s -X POST http://127.0.0.1:2616/dsh-telepathy/predict \
 # {"prediction":"，再打开页面测试一下","ms":3631,"debug":{...}}
 ```
 
-## 用哪个模型
+## 设置页
 
-**用你在 DSH 里配置的那个模型**（`agentDefaultModel.currentSelection()`），插件不替你换。你换模型，它就跟着换；`/dsh-telepathy/status` 的 `model` 字段就是它此刻会用的路由。
-
-想临时或固定换成另一个模型，在插件的 cordis 配置里写：
+装好之后，打开 DSH 的 **设置**，里面会多一页 **心有灵犀**——所有参数都在那一页上，改完点保存，DSH 重新加载插件后生效。也可以直接写进插件的 cordis 配置：
 
 ```yaml
 - insert:
@@ -95,33 +94,48 @@ curl -s -X POST http://127.0.0.1:2616/dsh-telepathy/predict \
       name: dsh-telepathy
       config:
         model: opencode-go/claude-haiku-5-5
+        memoryLimit: 12
+        debounceMs: 2000
 ```
 
-或者单次请求带 `{"model": "opencode-go/claude-haiku-5-5"}`。优先级：单次请求 > `config.model` > 你的 DSH 默认。
+### 参数
 
-首字延迟主要花在模型思考上。实测同一个草稿（带本会话上下文）：`deepseek-v4.1-flash` 2.0–3.5 秒；把 `model` 钉到 `opencode-go/claude-haiku-5-5` 可到 0.7–1.0 秒，但那是你的选择，不是插件的默认。
+| 参数 | 默认 | 作用 |
+| --- | --- | --- |
+| `model` | 空（跟随 DSH） | 用哪个模型预测；留空就是你 DSH 里配置的默认模型 |
+| `memoryDb` | `~/.dsh/memory/memory.db` | SQLite 记忆库路径 |
+| `memoryPaths` | 空 | 额外追加的记忆文件/目录 |
+| `memoryLimit` | `12` | 每次送多少条记忆 |
+| `memoryLineChars` | `200` | 每条记忆最多取多少字 |
+| `memoryCacheMs` | `60000` | 记忆缓存多久 |
+| `quota` | 见下 | 场景座位分配，例如 `persona1,work_fact2` |
+| `conversationMessages` | `6` | 送最近几条会话 |
+| `conversationMessageChars` | `400` | 每条会话最多多少字 |
+| `minDraftChars` | `4` | 少于几个字不预测 |
+| `maxDraftChars` | `4000` | 草稿超过多少字只取末尾 |
+| `maxPredictionChars` | `120` | 续写最多显示多少字 |
+| `historyMessages` | `3` | 本页刚说完的句子记几条 |
+| `historyChars` | `200` | 每句最多多少字 |
+| `callTimeoutMs` | `12000` | 一次模型调用多久没结果就放弃 |
+| `maxTokens` | `0` | 生成上限；`0` = 按 `maxPredictionChars` 自动换算。**只在配置文件里可改，设置页不显示**：自动值已经够用，真要硬性封顶时再写这里 |
+| `temperature` | `0.2` | 生成温度 |
+| `debounceMs` | `2000` | 停手多久才发请求（毫秒），最低 1000 |
 
-## 长期记忆与自填偏好
+`quota` 的默认值是 12 个场景座位：`persona1,user_communication1,user_behavior1,user_hobby1,instruction2,work_fact2,work_method1,work_artifact1,tool_experience1,episodic1`。某类没有内容就空着，剩下的名额按优先级补满，同一类型最多 4 条。
 
-有记忆插件时，它会自己去读本机的落盘：`*.memory.md`、普通 `MEMORY.md`/`memory.md`、JSONL 日志，以及 `memory.db`/`ltm.db` 这类 SQLite（兼容 `memories`、`l1_records`、`memory_entries` 等表）。三种形态都不存在、或你没开记忆，就只看下面这几行你手写的：
+## 用哪个模型
 
+**默认用你在 DSH 里配置的那个模型**（`agentDefaultModel.currentSelection()`），插件不替你换。你换模型，它就跟着换；`/dsh-telepathy/status` 的 `model` 字段就是它此刻会用的路由。
 
+想固定换成另一个模型就填 `model`，比如 `opencode-go/claude-haiku-5-5`；单次请求也可以带 `{"model": "..."}` 做对比。优先级：单次请求 > `config.model` > 你的 DSH 默认。
 
-```yaml
-- insert:
-    - id: dsh-telepathy
-      name: dsh-telepathy
-      config:
-        profile:
-          - 一句话一条，写它该知道、但会话里没提过的事，例如「我在维护一个桌面端插件」
-        # 可选：记忆数据库默认读 ~/.dsh/memory/memory.db，换路径时填这里
-        # memoryDb: C:/Users/you/.dsh/memory/memory.db
-        # 可选：额外的记忆目录，格式同上，逗号分隔成列表
-        # memoryPaths:
-        #   - D:/notes/memory
-```
+首字延迟主要花在模型思考上。实测同一个草稿（带本会话上下文）：`deepseek-v4.1-flash` 2.0–3.5 秒；钉到 `opencode-go/claude-haiku-5-5` 可到 0.7–1.0 秒，但那是你的选择，不是插件的默认。
 
-这两处都会作为独立段落进系统提示，只用来理解你想说什么，不会被复述进预测。`profile` 最多 8 行、每行 120 字；`/status` 的 `profileLines` 与 `memoryLines` 分别显示实际生效的条数。都不配就是空，行为与没有它们完全一致。
+## 长期记忆
+
+有记忆插件时，它会自己去读本机的落盘：`*.memory.md`、普通 `MEMORY.md`/`memory.md`、JSONL 日志，以及 `memory.db`/`ltm.db` 这类 SQLite（兼容 `memories`、`l1_records`、`memory_entries` 等表）。四种形态都不存在、或你没开记忆，那就没有可用的长期了解，插件只按当前会话与草稿来猜，不会编造你的偏好。
+
+记忆作为独立段落进系统提示，只用来理解你想说什么，不会被复述进预测。`/status` 的 `memoryLines` 是实际生效的条数。
 
 ## 开发
 
@@ -159,7 +173,7 @@ plugin_manager install_bundle  "<插件目录>"
 - 会话内容只覆盖当前会话最近 6 条消息（每条 400 字），更早的不进提示。
 - 预测质量取决于模型：完整请求偶尔仍会被续写一句，插件用「收尾标点 / 对助手说话 / 提示词禁止答复」三道闸降低概率，但语言模型不是确定性的。
 - 这三道闸是启发式的：`帮我` 开头的半句话也不会预测，这是有意的取舍——宁可少提示，不要提示错。
-- 提示浮在输入框上沿（`conversation.input.overlay` 锚点是卡片顶部的一条零高度带），不是编辑器内部的幽灵文本。
+- 状态胶囊与续写条在输入框卡片内的页眉行（`conversation.input.overlay` 锚点是卡片顶部的一条零高度带），不是编辑器内部的幽灵文本。
 
 ## 卸载
 

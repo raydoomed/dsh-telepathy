@@ -25,7 +25,20 @@ export function createRoutes(state) {
       kind: 'exact',
       path: ROUTES.status,
       handler: async (req, res) => {
-        const route = await state.runner.currentRoute()
+        // A host without an agent model (fresh install, provider removed) must
+        // not turn the status read into a 500: the chip only needs `null`.
+        let route
+        try {
+          route = await state.runner.currentRoute()
+        } catch {
+          route = undefined
+        }
+        let memoryLines = 0
+        try {
+          memoryLines = state.runner.reader?.memory?.()?.length ?? 0
+        } catch {
+          memoryLines = 0
+        }
         writeJson(res, 200, {
           ok: true,
           plugin: state.name,
@@ -33,7 +46,13 @@ export function createRoutes(state) {
           model: route === undefined ? null : { provider: route.provider, model: route.model },
           pinnedModel: typeof state.config?.model === 'string' ? state.config.model : null,
           profileLines: normalizeProfile(state.config?.profile).length,
-          memoryLines: state.runner.reader?.memory?.()?.length ?? 0,
+          memoryLines,
+          /** What the composer needs to behave like this config: the client reads it once per mount. */
+          client: {
+            debounceMs: state.config?.debounceMs,
+            minDraftChars: state.config?.minDraftChars,
+            maxPredictionChars: state.config?.maxPredictionChars,
+          },
           clientMounts: state.mounts.length,
           lastMount: state.mounts.at(-1) ?? null,
           /** Sessions the host holds in memory right now — what the reader can see. */
@@ -76,11 +95,15 @@ export function createRoutes(state) {
     /** One prediction for one draft, steered by the session's recent voice. */
     {
       kind: 'exact',
-      path: ROUTES.predict,      handler: async (req, res) => {
+      path: ROUTES.predict,
+      handler: async (req, res) => {
         try {
           const body = await readJson(req)
-          const draft = clipDraft(body?.draft, LIMITS.maxDraft)
-          if (draft.trim().length < LIMITS.minDraft) {
+          const draft = clipDraft(body?.draft, {
+            maxDraft: state.config?.maxDraftChars ?? LIMITS.maxDraft,
+            minDraft: state.config?.minDraftChars ?? LIMITS.minDraft,
+          })
+          if (draft.trim().length < (state.config?.minDraftChars ?? LIMITS.minDraft)) {
             writeJson(res, 200, { prediction: '', ms: 0 })
             return
           }
@@ -125,8 +148,11 @@ export function createRoutes(state) {
         }
         try {
           const body = await readJson(req)
-          const draft = clipDraft(body?.draft, LIMITS.maxDraft)
-          if (draft.trim().length < LIMITS.minDraft) {
+          const draft = clipDraft(body?.draft, {
+            maxDraft: state.config?.maxDraftChars ?? LIMITS.maxDraft,
+            minDraft: state.config?.minDraftChars ?? LIMITS.minDraft,
+          })
+          if (draft.trim().length < (state.config?.minDraftChars ?? LIMITS.minDraft)) {
             send('done', { prediction: '', ms: 0 })
             return
           }

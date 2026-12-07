@@ -40,7 +40,10 @@ export const LIMITS = {
  * owned by the composer's own menu), and keep only the tail of a long paste.
  * Returns '' when no prediction should be requested.
  */
-export function clipDraft(value, limit = LIMITS.maxDraft) {
+export function clipDraft(value, options = {}) {
+  const resolved = typeof options === 'number' ? { maxDraft: options } : options
+  const limit = resolved.maxDraft ?? LIMITS.maxDraft
+  const minDraft = resolved.minDraft ?? LIMITS.minDraft
   if (typeof value !== 'string') return ''
   const text = value.trimEnd()
   if (text === '') return ''
@@ -48,7 +51,7 @@ export function clipDraft(value, limit = LIMITS.maxDraft) {
   // A slash command can also be opened mid-sentence ("… 然后 /comm"); while its
   // menu owns Tab we must not predict, or Tab would accept a hint instead.
   if (/\s\/\S*$/.test(text)) return ''
-  if (text.trim().length < LIMITS.minDraft) return ''
+  if (text.trim().length < minDraft) return ''
   // A line addressed to the assistant ("帮我看看…") is a request to send, not
   // text to finish: predicting the assistant's answer here would be nonsense.
   // Only a request that is also complete (or explicitly addresses 你/您) is
@@ -98,7 +101,8 @@ function withoutBrokenSurrogates(text) {
     .replace(/\uFFFD/g, '')
 }
 
-export function cleanPrediction(raw, draft, limit = LIMITS.maxPrediction) {
+export function cleanPrediction(raw, draft, options = {}) {
+  const limit = typeof options === 'number' ? options : options.maxPrediction ?? LIMITS.maxPrediction
   if (typeof raw !== 'string') return ''
   const line = withoutBrokenSurrogates(raw)
     .replace(/\s+/g, ' ')

@@ -7,7 +7,9 @@
  */
 import { LIMITS, ROUTES, cleanPrediction, clipDraft } from '../shared/protocol.js'
 
-const DEBOUNCE_MS = 280
+const DEBOUNCE_MS = 2000
+/** The settings page never accepts a stop shorter than this. */
+export const MIN_DEBOUNCE_MS = 1000
 
 /**
  * @param {{
@@ -20,7 +22,10 @@ export function createStore(options = {}) {
   const fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init))
   const endpoint = options.endpoint ?? ROUTES.predict
   const streamEndpoint = options.streamEndpoint ?? ROUTES.stream
-  const debounceMs = options.debounceMs ?? DEBOUNCE_MS
+  let debounceMs = options.debounceMs ?? DEBOUNCE_MS
+  /** Draft gate, mirrored from the host config through /status. */
+  let minDraft = LIMITS.minDraft
+  let maxPrediction = LIMITS.maxPrediction
 
   const listeners = new Set()
   let prediction = ''
@@ -38,6 +43,11 @@ export function createStore(options = {}) {
   /** Sentences the user finished in this window, newest last. */
   let history = []
   let lastDraft = ''
+  // While an IME is composing, the editor is still spelling one word: no
+  // pause inside a composition is a finished thought.
+  let composing = false
+  /** Composer phase as reported by the host (`plain`, `submitting`, `sending`, …). */
+  let phase = 'plain'
 
   function emit() {
     for (const listener of listeners) listener()
@@ -68,12 +78,30 @@ export function createStore(options = {}) {
     emit()
   }
 
+  /** Track IME composition; nothing is asked until the word is committed. */
+  function setComposing(next) {
+    const value = next === true
+    if (value === composing) return
+    composing = value
+    if (composing) {
+      // A composition is a new thought in progress; the hint asked for the
+      // text before it is about to be rewritten, so drop both the waiting
+      // timer and any request already in flight.
+      cancelRequest()
+      prediction = ''
+      draftAtRequest = ''
+      return
+    }
+    schedule(lastDraft.trimEnd())
+  }
+
   function schedule(text) {
-    const draft = clipDraft(text)
+    const draft = clipDraft(text, { minDraft })
     if (draft === '') {
       clear()
       return
     }
+    if (composing) return
     if (draft === draftAtRequest) return
     if (timer !== null) clearTimeout(timer)
     timer = setTimeout(() => {
@@ -130,6 +158,24 @@ export function createStore(options = {}) {
     }
   }
 
+  /**
+   * Adopt the host's configured behaviour: debounce and gate come from the
+   * settings page, the client never invents its own numbers.
+   * @param {{ debounceMs?: number, minDraftChars?: number, maxPredictionChars?: number } | undefined} settings
+   */
+  function applySettings(settings) {
+    if (!settings || typeof settings !== 'object') return
+    // A sub-second stop is a per-keystroke call; the floor is enforced here
+    // too so an older patch file cannot quietly restore the storms.
+    if (Number.isFinite(settings.debounceMs) && settings.debounceMs >= 0) {
+      debounceMs = Math.max(MIN_DEBOUNCE_MS, Math.trunc(settings.debounceMs))
+    }
+    if (Number.isFinite(settings.minDraftChars) && settings.minDraftChars >= 1) minDraft = settings.minDraftChars
+    if (Number.isFinite(settings.maxPredictionChars) && settings.maxPredictionChars >= 8) {
+      maxPrediction = settings.maxPredictionChars
+    }
+  }
+
   /** Is the answer still about what the user is typing right now? */
   function stillRelevant(draft) {
     const current = lastDraft.trimEnd()
@@ -151,11 +197,11 @@ export function createStore(options = {}) {
     if (typeof payload?.text === 'string') {
       // Partial text is cleaned the same way as the final answer, so a frame
       // can never paint quotes or a repeated prefix.
-      prediction = cleanPrediction(payload.text, draft)
+      prediction = cleanPrediction(payload.text, draft, { maxPrediction })
       emit()
     }
     if (typeof payload?.prediction === 'string') {
-      prediction = payload.prediction.length > LIMITS.maxPrediction ? '' : payload.prediction
+      prediction = payload.prediction.length > maxPrediction ? '' : payload.prediction
       emit()
     }
     return true
@@ -194,7 +240,9 @@ export function createStore(options = {}) {
     const payload = await response.json()
     if (controller !== current) return
     const text = typeof payload?.prediction === 'string' ? payload.prediction : ''
-    prediction = text.length > LIMITS.maxPrediction ? '' : text
+    // The one-shot path honours the same ceiling as the streaming path: the
+    // user's configured length, not the protocol default.
+    prediction = text.length > maxPrediction ? '' : text
     emit()
   }
 
@@ -208,13 +256,19 @@ export function createStore(options = {}) {
       return { prediction, pending: timer !== null, asking, error, draft: lastDraft }
     },
 
+    /** The composer's phase, so a send can be told apart from a deletion. */
+    setPhase(next) {
+      if (typeof next === 'string' && next !== '') phase = next
+    },
+
     /** Called on every draft change from the composer. */
     onDraft(text) {
       const raw = String(text ?? '')
       const trimmed = raw.trimEnd()
-      // The composer emptying means the user sent (or cleared) a message: keep
-      // the finished sentence as the voice to continue in.
-      if (trimmed === '' && lastDraft.trim().length >= 8) {
+      // A sent message is voice worth keeping; text the user merely deleted is
+      // not something they said, so it must never reach the prompt.
+      const sending = phase === 'submitting' || phase === 'sending'
+      if (trimmed === '' && sending && lastDraft.trim().length >= 8) {
         const finished = lastDraft.trim().slice(0, LIMITS.historyChars)
         history = [...history, finished].slice(-LIMITS.historyMessages)
       }
@@ -234,6 +288,9 @@ export function createStore(options = {}) {
       const capture = typeof actions?.capture === 'function' ? actions.capture : null
       accept = insertText === null && setDraft === null ? null : { insertText, setDraft, capture }
     },
+
+    /** @param {boolean} next */
+    setComposing,
 
     /** Bind the store to the session whose composer it serves. */
     setSessionId(next) {
@@ -287,6 +344,9 @@ export function createStore(options = {}) {
     report(kind, detail) {
       report(kind, detail)
     },
+
+    /** Adopt host-configured limits (called once from the status read). */
+    applySettings,
 
     dismiss: clear,
 

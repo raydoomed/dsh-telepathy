@@ -13,7 +13,29 @@ import { CONTEXT_LIMITS } from './context.js'
 /** Cheapest reasoning first: thinking is what makes a 1s hint take 2.5s. */
 const EFFORT_CANDIDATES = ['minimal', 'low', undefined]
 
-const CALL_CONFIG = { maxTokens: 200, temperature: 0.2 }
+const CALL_CONFIG = { maxTokens: 0, temperature: 0.2 }
+
+/** Rough token budget for a continuation of `chars` characters: Chinese runs about two tokens a character, plus a little room for the model's own preamble. */
+function tokenBudget(chars) {
+  return Math.max(240, Math.ceil(chars * 2.4))
+}
+
+/** How the plugin is configured right now: every number comes from the user. */
+function settingsOf(configured) {
+  const source = configured && typeof configured === 'object' ? configured : {}
+  return {
+    model: typeof source.model === 'string' ? source.model : '',
+    profile: source.profile,
+    minDraft: Number.isFinite(source.minDraftChars) ? source.minDraftChars : undefined,
+    maxDraft: Number.isFinite(source.maxDraftChars) ? source.maxDraftChars : undefined,
+    maxPrediction: Number.isFinite(source.maxPredictionChars) ? source.maxPredictionChars : undefined,
+    timeoutMs: Number.isFinite(source.callTimeoutMs) ? source.callTimeoutMs : undefined,
+    maxTokens: 'auto',
+    temperature: Number.isFinite(source.temperature) ? source.temperature : CALL_CONFIG.temperature,
+    memoryMessages: Number.isFinite(source.conversationMessages) ? source.conversationMessages : undefined,
+    memoryLimit: Number.isFinite(source.memoryLimit) ? source.memoryLimit : undefined,
+  }
+}
 
 /**
  * Pick the model to ask: an explicit per-request override wins, then the
@@ -59,14 +81,15 @@ export async function pickRoute(ctx, override, configured) {
 }
 
 /** Facts about this feature that its own code already knows. */
-export function pluginFacts(route, memoryUsed) {
+export function pluginFacts(route, memoryUsed, configured) {
+  const settings = settingsOf(configured)
   const model = route && route.provider && route.model ? `${route.provider}/${route.model}` : 'the model configured in this host'
   return [
     `名字：灵犀（dsh-telepathy），DSH 输入框里的续写预测。`,
-    `长期记忆：最多 ${CONTEXT_LIMITS.memoryLines} 行，本次读到 ${memoryUsed} 行。`,
-    `会话上下文：最近 ${CONTEXT_LIMITS.messages} 条消息，每条最多 ${CONTEXT_LIMITS.messageChars} 字。`,
+    `长期记忆：最多 ${settings.memoryLimit ?? CONTEXT_LIMITS.memoryLines} 行，本次读到 ${memoryUsed} 行。`,
+    `会话上下文：最近 ${settings.memoryMessages ?? CONTEXT_LIMITS.messages} 条消息，每条最多 ${CONTEXT_LIMITS.messageChars} 字。`,
     `记忆来源：SQLite 记忆库、*.memory.md、JSONL 三种。`,
-    `续写上限 ${LIMITS.maxPrediction} 字；草稿少于 ${LIMITS.minDraft} 字不预测。`,
+    `续写上限 ${settings.maxPrediction ?? LIMITS.maxPrediction} 字；草稿少于 ${settings.minDraft ?? LIMITS.minDraft} 字不预测。`,
     `当前模型：${model}。`,
   ]
 }
@@ -80,10 +103,11 @@ export function pluginFacts(route, memoryUsed) {
  * @returns       { prediction, ms, debug }
  */
 export async function predict(ctx, { draft, model, history = [], conversation = [], memory = [], onDelta, debug: verbose = false }, configured) {
-  const profile = normalizeProfile(configured?.profile)
+  const settings = settingsOf(configured)
+  const profile = normalizeProfile(settings.profile)
   const started = Date.now()
-  const route = await pickRoute(ctx, model, configured)
-  const facts = pluginFacts(route, memory.length)
+  const route = await pickRoute(ctx, model, settings)
+  const facts = pluginFacts(route, memory.length, settings)
   const debug = {
     provider: route.provider,
     model: route.model,
@@ -104,9 +128,12 @@ export async function predict(ctx, { draft, model, history = [], conversation = 
 
   for (const effort of EFFORT_CANDIDATES) {
     debug.effort = effort
-    let prepared
+    const budget = Number.isFinite(configured?.maxTokens) && configured.maxTokens > 0
+    ? configured.maxTokens
+    : tokenBudget(settings.maxPrediction ?? 120)
+  let prepared
     try {
-      prepared = await ctx.llm.prepareCall({ ...CALL_CONFIG, ...route, reasoningEffort: effort })
+      prepared = await ctx.llm.prepareCall({ maxTokens: budget, temperature: settings.temperature, ...route, reasoningEffort: effort })
     } catch (error) {
       if (isUnsupportedEffort(error)) continue
       return { prediction: '', ms: Date.now() - started, debug: { ...debug, error: describe(error) } }
@@ -117,11 +144,12 @@ export async function predict(ctx, { draft, model, history = [], conversation = 
         prepared,
         draft,
         undefined,
-        { history, profile, conversation, memory, facts },
+        { history, profile, conversation, memory, facts, maxPrediction: settings.maxPrediction },
         onDelta,
+        { timeoutMs: settings.timeoutMs },
       )
       debug.finish = finish && typeof finish === 'object' ? finish.kind : undefined
-        const prediction = cleanPrediction(text, draft)
+        const prediction = cleanPrediction(text, draft, { maxPrediction: settings.maxPrediction })
       return prediction === ''
         ? { prediction: '', ms: Date.now() - started, debug: { ...debug, reason: 'nothing to add' } }
         : { prediction, ms: Date.now() - started, debug }

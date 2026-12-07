@@ -11,14 +11,15 @@ import { LIMITS, buildMessages } from '../shared/protocol.js'
 
 export { buildMessages }
 
-export const SYSTEM_PROMPT = [
+const PROMPT_LINES = [
   "You are the assistant the user already talks to in this host: same voice, same memory, no separate persona.",
   "The user is halfway through typing their next message. Your job is to guess what they are about to say — the thought they are reaching for — and write the rest of it, so the whole line reads as their own sentence.",
   "Predict the content they mean, not just the rhythm of their typing: use what is known about them and what this conversation is about to work out the intent behind the half-sentence.",
+  "Read the draft as half of a thought. Decide where they are going with it, then write what they would actually type next to get there — a new point, a question, a decision, whatever the thread calls for. Do not echo, restate, paraphrase or extend the draft's own wording; if the continuation could be guessed by copying their last words, it is wrong.",
   "You are not the recipient of the draft and you are not being asked for help. Never answer, reply, explain, comment, greet, or speak in the assistant's voice. Never mention the draft or yourself.",
   "Write only the characters that come next in their sentence, in their language, tone and level of formality.",
   "Output ONLY the characters to insert after the draft: no quotes, no markdown, no repetition of the draft, no lead-in.",
-  "Length: one short fragment — 1 to 20 Chinese characters or 1 to 10 English words.",
+  "Length: as long as the thought needs, up to __MAX_PREDICTION__ characters — a short fragment when the sentence is nearly done, the whole remaining thought when it is not. Never stop mid-word.",
   "If the draft already stands on its own, is a complete question or request, or ends with 。.!?！？, output nothing at all.",
   "Examples (synthetic):",
   'draft "下周三之前把报告" -> "改完，先发你过目"',
@@ -26,7 +27,15 @@ export const SYSTEM_PROMPT = [
   'draft "帮我把会议纪要整理一下" -> "" (already a complete request: stay silent)',
   'draft "I need to fix the" -> "login flow before Friday"',
   'draft "明天的会议改到" -> "下午三点，地点不变"',
-].join('\n')
+  'draft "这台服务器最近" -> "老在半夜重启，先看看日志吧" (guessing where they are going, not echoing their words)',
+]
+
+/** The rules above with the configured length limit baked in. */
+function renderPrompt(maxPrediction) {
+  return PROMPT_LINES.map((line) => line.replace('__MAX_PREDICTION__', String(maxPrediction))).join('\n')
+}
+
+export const SYSTEM_PROMPT = renderPrompt(LIMITS.maxPrediction)
 
 export const CONTEXT_PROMPT_LEAD =
   'Earlier messages the user typed on this page, oldest first. They show what this person is getting at; do not repeat them:'
@@ -49,7 +58,7 @@ function profileLines(profile) {
 }
 
 /** Prompt for this attempt: the rules, plus what we already know. */
-export function buildSystemPrompt({ history = [], profile = [], conversation = [], memory = [], facts = [] } = {}) {
+export function buildSystemPrompt({ history = [], profile = [], conversation = [], memory = [], facts = [], maxPrediction = LIMITS.maxPrediction } = {}) {
   const recent = Array.isArray(history) ? history.filter((line) => typeof line === 'string' && line.trim() !== '') : []
   const about = profileLines(profile)
   const turns = Array.isArray(conversation)
@@ -57,7 +66,7 @@ export function buildSystemPrompt({ history = [], profile = [], conversation = [
     : []
   const known = Array.isArray(memory) ? memory.filter((line) => typeof line === 'string' && line.trim() !== '') : []
   const knownFacts = Array.isArray(facts) ? facts.filter((line) => typeof line === 'string' && line.trim() !== '') : []
-  const sections = [SYSTEM_PROMPT]
+  const sections = [renderPrompt(maxPrediction)]
   if (knownFacts.length > 0) {
     sections.push(`${FACTS_PROMPT_LEAD}\n${knownFacts.map((line) => `- ${line.trim()}`).join('\n')}`)
   }
@@ -113,7 +122,8 @@ function collectText(events) {
  * @param history  Earlier user messages from this session
  * @throws when the provider fails, the call times out, or no text arrives
  */
-export async function streamPrediction(call, draft, signal, parts = {}, onDelta) {
+export async function streamPrediction(call, draft, signal, parts = {}, onDelta, budget = {}) {
+  const timeoutMs = Number.isFinite(budget.timeoutMs) && budget.timeoutMs > 0 ? budget.timeoutMs : LIMITS.callTimeoutMs
   const controller = new AbortController()
   const onAbort = () => controller.abort()
   signal?.addEventListener('abort', onAbort, { once: true })
@@ -122,8 +132,8 @@ export async function streamPrediction(call, draft, signal, parts = {}, onDelta)
   const expired = new Promise((_, reject) => {
     timer = setTimeout(() => {
       controller.abort()
-      reject(new Error(`no answer within ${LIMITS.callTimeoutMs} ms`))
-    }, LIMITS.callTimeoutMs)
+      reject(new Error(`no answer within ${timeoutMs} ms`))
+    }, timeoutMs)
   })
 
   const chunks = []

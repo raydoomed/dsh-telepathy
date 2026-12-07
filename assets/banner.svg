@@ -38,26 +38,27 @@
   <text x="190" y="238" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="20" fill="#CFCFE4">猜你下一句想说什么。</text>
 
   <g transform="translate(770 84)">
-    <rect x="2" y="0" width="118" height="22" rx="11" fill="#1C1C28" stroke="#33334A"/>
-    <circle cx="15" cy="11" r="3.2" fill="#E0A84C"/>
-    <text x="24" y="15.5" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="10.5" fill="#A0A0C0">心有灵犀 · 在想</text>
+    <rect x="2" y="34" width="348" height="154" rx="16" fill="#15151E" stroke="#2C2C40"/>
 
-    <rect x="126" y="-2" width="224" height="26" rx="13" fill="#232332" stroke="#3E3E58"/>
-    <text x="140" y="15.5" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="10" fill="#9E9EBE">↳</text>
-    <text x="150" y="15.5" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="12.5" fill="#D8D8EC">和产品过一下改版方案</text>
-    <rect x="314" y="2" width="30" height="18" rx="4" fill="#2C2C42" stroke="#42425E"/>
-    <text x="319" y="15" font-family="Cascadia Code, Consolas, monospace" font-size="10" fill="#BFBFD4">Tab</text>
+    <rect x="14" y="40" width="118" height="22" rx="11" fill="#1C1C28" stroke="#33334A"/>
+    <circle cx="27" cy="51" r="3.2" fill="#E0A84C"/>
+    <text x="36" y="55.5" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="10.5" fill="#A0A0C0">心有灵犀 · 在想</text>
 
-    <rect x="2" y="34" width="348" height="118" rx="16" fill="#15151E" stroke="#2C2C40"/>
-    <text x="20" y="78" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="20" fill="#EFEFF9">明天下午三点</text>
-    <rect x="20" y="88" width="2.5" height="24" rx="1.2" fill="#8B5CF6"/>
+    <rect x="138" y="38" width="196" height="26" rx="13" fill="#232332" stroke="#3E3E58"/>
+    <text x="152" y="55.5" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="10" fill="#9E9EBE">↳</text>
+    <text x="162" y="55.5" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="12.5" fill="#D8D8EC">和产品过一下改版方案</text>
+    <rect x="298" y="42" width="30" height="18" rx="4" fill="#2C2C42" stroke="#42425E"/>
+    <text x="303" y="55" font-family="Cascadia Code, Consolas, monospace" font-size="10" fill="#BFBFD4">Tab</text>
 
-    <rect x="20" y="118" width="60" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
-    <text x="29" y="132" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="9.5" fill="#8A8AA8">操控 已关</text>
-    <rect x="86" y="118" width="84" height="20" rx="10" fill="#1F1F2B" stroke="#3A3A55"/>
-    <text x="95" y="132" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="9.5" fill="#9E9EBE">记忆 · 智能</text>
-    <rect x="176" y="118" width="68" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
-    <text x="185" y="132" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="9.5" fill="#8A8AA8">完全权限</text>
-    <text x="318" y="133" font-family="Cascadia Code, Consolas, monospace" font-size="11" fill="#8A8AA8">↵</text>
+    <text x="20" y="114" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="20" fill="#EFEFF9">明天下午三点</text>
+    <rect x="20" y="124" width="2.5" height="24" rx="1.2" fill="#8B5CF6"/>
+
+    <rect x="20" y="154" width="60" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="29" y="168" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="9.5" fill="#8A8AA8">操控 已关</text>
+    <rect x="86" y="154" width="84" height="20" rx="10" fill="#1F1F2B" stroke="#3A3A55"/>
+    <text x="95" y="168" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="9.5" fill="#9E9EBE">记忆 · 智能</text>
+    <rect x="176" y="154" width="68" height="20" rx="10" fill="#1F1F2B" stroke="#2F2F44"/>
+    <text x="185" y="168" font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" font-size="9.5" fill="#8A8AA8">完全权限</text>
+    <text x="318" y="169" font-family="Cascadia Code, Consolas, monospace" font-size="11" fill="#8A8AA8">↵</text>
   </g>
 </svg>

@@ -6,6 +6,188 @@
  * pill uses theme tokens only, so every theme repaints it correctly, and it
  * fades in so a 2s prediction never feels like a jump-scare.
  */
+/**
+ * The border light: one soft band of light sweeps along the pill's own 1px
+ * border like a reflection on glass.
+ *
+ * The band is a linear gradient whose edges fade to transparent, painted on a
+ * masked ring (padding-box minus border-box), and only `background-position` is
+ * animated — no blur filter and no mask animation, so a frame costs one small
+ * gradient repaint instead of compositing a blurred layer. That was the cause
+ * of the stutter in the earlier sweep.
+ */
+/** Card-header row: the chip's height, and the space the card reserves for it.
+ *  The space is written as an inline `padding-top: !important` on the closest
+ *  `[data-composer-card]` at mount time (see the padding effect below), because
+ *  stylesheet rules lose against theme plugins that repaint the same card with
+ *  more specific selectors - inline important is the one lever no theme wins. */
+export const ROW_HEIGHT = 22
+export const ROW_SPACE = 36
+
+/** The status fields the UI consumes, as a comparable string. A poll that
+ *  returns the same values must not cause a repaint. */
+export function statusKey(payload) {
+  return JSON.stringify([
+    payload?.version ?? null,
+    payload?.model?.provider ?? null,
+    payload?.model?.model ?? null,
+    payload?.memoryLines ?? null,
+    payload?.client ?? null,
+  ])
+}
+
+const SWEEP_CSS = `
+/* Frosted glass (the chosen "deep matte" material): one translucent layer over
+   the page, a hairline top catch-light, and a soft shadow underneath. It is
+   neutral by construction — every colour comes from theme tokens, so the same
+   rules read as dark smoke on a dark theme and as white frost on a light one. */
+.dsh-tp-frost {
+  /* Variant C of the design sheet, copied value for value: in a light theme it
+     is white glass, in a dark theme a matte smoked pane. The palette follows
+     the app theme because DSH mirrors html[data-ds-theme-source] into
+     nativeTheme.themeSource, which drives prefers-color-scheme. */
+  position: relative;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.92) 0%, rgba(255,255,255,.66) 40%, rgba(255,255,255,.58) 60%, rgba(255,255,255,.86) 100%);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  backdrop-filter: blur(10px) saturate(1.2);
+  border: 0;
+  color: #5c6a79;
+  box-shadow:
+    -1px -1px 2px rgba(255,255,255,.95),
+    1px 2px 3px rgba(97,102,107,.16),
+    0 8px 16px -8px rgba(97,102,107,.28),
+    0 10px 24px -8px rgba(80,100,130,.35),
+    0 2px 5px rgba(80,100,130,.18);
+}
+/* Cut edge: bright at the top, a second sliver of light at the bottom. */
+.dsh-tp-frost::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(180deg,
+    rgba(255,255,255,1) 0%,
+    rgba(255,255,255,.6) 10%,
+    rgba(140,160,185,.18) 30%,
+    rgba(140,160,185,.10) 70%,
+    rgba(255,255,255,.75) 92%,
+    rgba(255,255,255,1) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+/* Curved reflection just under the top edge. */
+.dsh-tp-frost::after {
+  content: "";
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  top: 1px;
+  height: 40%;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255,255,255,.9), rgba(255,255,255,0));
+  filter: blur(1.4px);
+  pointer-events: none;
+}
+.dsh-tp-key {
+  flex-shrink: 0;
+  align-self: center;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(120,140,165,.3);
+  background: rgba(255,255,255,.5);
+  color: #64717f;
+  font-size: 9px;
+  line-height: 14px;
+  font-family: ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  .dsh-tp-frost {
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.055) 0%, rgba(255,255,255,.02) 30%, rgba(255,255,255,.012) 62%, rgba(255,255,255,.045) 100%),
+      color-mix(in srgb, var(--dsw-alias-bg-base) 97%, transparent);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    color: #aebbc9;
+    box-shadow:
+      -1px -1px 2px rgba(255,255,255,.10),
+      1px 2px 3px rgba(0,0,0,.35),
+      0 10px 22px -10px rgba(0,0,0,.55);
+  }
+  .dsh-tp-frost::before {
+    background: linear-gradient(180deg,
+      rgba(255,255,255,.22) 0%,
+      rgba(255,255,255,0) 30%,
+      rgba(255,255,255,0) 76%,
+      rgba(255,255,255,.12) 100%);
+  }
+  .dsh-tp-frost::after {
+    opacity: .18;
+    background: linear-gradient(180deg,
+      rgba(255,255,255,.55) 0%,
+      rgba(255,255,255,.20) 26%,
+      rgba(255,255,255,.05) 58%,
+      rgba(255,255,255,0) 100%);
+  }
+  .dsh-tp-key {
+    color: #95a3b3;
+    border-color: rgba(255,255,255,.18);
+    background: rgba(255,255,255,.06);
+  }
+}
+@keyframes dsh-tp-breathe {
+  0%, 100% { opacity: .45; transform: scale(.92); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+.dsh-tp-breathe { animation: dsh-tp-breathe 2.8s cubic-bezier(.45,0,.55,1) infinite; }
+@keyframes dsh-tp-sweep { from { background-position: 130% 0; } to { background-position: -30% 0; } }
+.dsh-tp-sweep {
+  position: absolute; inset: -1px; border-radius: 11px; pointer-events: none;
+  padding: 1px;
+  background-image: linear-gradient(100deg,
+    transparent 0%, transparent 26%,
+    color-mix(in srgb, var(--dsh-tp-ink, #5b6673) 45%, transparent) 40%,
+    var(--dsh-tp-ink, #5b6673) 50%,
+    color-mix(in srgb, var(--dsh-tp-ink, #5b6673) 45%, transparent) 60%,
+    transparent 74%, transparent 100%);
+  background-size: 260% 100%;
+  background-repeat: no-repeat;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: dsh-tp-sweep 2.8s linear infinite;
+}
+.dsh-tp-sweep-soft {
+  position: absolute; inset: -1px; border-radius: 11px; pointer-events: none;
+  padding: 2px;
+  background-image: linear-gradient(100deg,
+    transparent 0%, transparent 30%,
+    color-mix(in srgb, var(--dsh-tp-ink, #5b6673) 30%, transparent) 44%,
+    color-mix(in srgb, var(--dsh-tp-ink, #5b6673) 30%, transparent) 56%,
+    transparent 70%, transparent 100%);
+  background-size: 260% 100%;
+  background-repeat: no-repeat;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: dsh-tp-sweep 2.8s linear infinite;
+}
+
+/* The Claude-style theme flies a cloned ghost of the composer card into the
+   transcript while sending; the chip must not ride along inside that clone.
+   The clone shares the document, so one rule hides the row everywhere it is
+   cloned to. */
+[data-dsh-claude-send-ghost] [data-dsh-telepathy],
+[data-dsh-claude-send-flight] [data-dsh-telepathy] { display: none !important; }
+`
+
 export function createHint(React, store, resolveSessionId) {
   const h = React.createElement
 
@@ -16,46 +198,51 @@ export function createHint(React, store, resolveSessionId) {
   // over the composer instead of covering the draft or the toolbar.
   const rowStyle = {
     position: 'absolute',
-    left: 8,
-    maxWidth: 'calc(100% - 16px)',
-    bottom: 'calc(100% + 6px)',
+    top: 6,
+    left: 12,
+    right: 12,
+    height: ROW_HEIGHT,
     display: 'flex',
     alignItems: 'center',
+    flexWrap: 'nowrap',
+    minWidth: 0,
     gap: 6,
+    zIndex: 5,
     pointerEvents: 'none',
   }
 
   const chipStyle = {
     display: 'inline-flex',
     alignItems: 'center',
-    gap: 4,
-    padding: '1px 6px',
+    flexShrink: 0,
+    whiteSpace: 'nowrap',
+    gap: 8,
+    height: 24,
+    padding: '0 11px 0 10px',
     borderRadius: 999,
-    border: '1px solid var(--dsw-alias-border-l1)',
-    background: 'var(--dsw-alias-bg-overlay)',
-    color: 'var(--dsw-alias-label-secondary)',
     font: 'inherit',
-    fontSize: 10,
-    lineHeight: '14px',
-    opacity: 0.72,
+    fontSize: 10.5,
+    lineHeight: 1,
+    letterSpacing: '.4px',
     pointerEvents: 'auto',
     cursor: 'default',
     userSelect: 'none',
   }
 
   const pillStyle = {
-    display: 'inline-flex',
+    position: 'relative',
+    display: 'flex',
     alignItems: 'center',
-    gap: 6,
-    maxWidth: 'min(72%, 420px)',
-    padding: '3px 8px 3px 7px',
+    gap: 8,
+    minWidth: 0,
+    flex: '0 1 auto',
+    maxWidth: '100%',
+    height: 30,
+    padding: '0 12px',
     borderRadius: 999,
-    border: '1px solid var(--dsw-alias-border-l2)',
-    background: 'var(--dsw-alias-bg-overlay)',
-    color: 'var(--dsw-alias-label-secondary)',
     font: 'inherit',
-    fontSize: 12,
-    lineHeight: '18px',
+    fontSize: 11.5,
+    lineHeight: 1,
     cursor: 'pointer',
     userSelect: 'none',
     pointerEvents: 'auto',
@@ -63,31 +250,31 @@ export function createHint(React, store, resolveSessionId) {
     transition: 'opacity 140ms ease, transform 140ms ease',
   }
 
-  const arrowStyle = {
-    fontSize: 11,
-    opacity: 0.7,
-    color: 'var(--dsw-alias-label-secondary)',
-  }
-
   const textStyle = {
+    /* One line, ellipsis, full text on hover. A wrapping pill competes with the
+       composer for the eye and pushes the Tab keycap far right; a single line
+       keeps the height constant however long the continuation is. */
+    flex: '1 1 auto',
+    minWidth: 0,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
-    color: 'var(--dsw-alias-label-primary)',
+    lineHeight: 1,
+    textAlign: 'left',
+    color: 'inherit',
   }
 
   const keyStyle = {
-    padding: '0 4px',
-    borderRadius: 4,
-    border: '1px solid var(--dsw-alias-border-l1)',
-    fontSize: 10,
-    lineHeight: '14px',
-    color: 'var(--dsw-alias-label-secondary)',
+    flexShrink: 0,
+    alignSelf: 'center',
+    whiteSpace: 'nowrap',
   }
 
   return function Hint(props) {
     const { useInput, inputActions } = props ?? {}
+    const hostRef = React.useRef(null)
     const draft = typeof useInput === 'function' ? useInput((state) => state?.draft ?? '') : ''
+    const phase = typeof useInput === 'function' ? useInput((state) => state?.phase ?? 'plain') : 'plain'
 
     const [, redraw] = React.useState(0)
     const [visible, setVisible] = React.useState(false)
@@ -96,6 +283,10 @@ export function createHint(React, store, resolveSessionId) {
     React.useEffect(() => {
       return store.subscribe(() => redraw((value) => value + 1))
     }, [])
+
+    React.useEffect(() => {
+      store.setPhase(phase)
+    }, [phase])
 
     React.useEffect(() => {
       store.setAccept({
@@ -112,14 +303,108 @@ export function createHint(React, store, resolveSessionId) {
 
     React.useEffect(() => {
       // One status read per mount powers the chip tooltip (version, model,
-      // how many memory rules the host loaded). It never blocks anything.
+      // how many memory rules the host loaded); a slow re-read keeps the
+      // composer's timing in step with the settings page, so tuning a value
+      // never needs a restart.
       let alive = true
-      fetch('/dsh-telepathy/status')
-        .then((response) => (response.ok ? response.json() : null))
-        .then((payload) => { if (alive) setStatus(payload) })
-        .catch(() => {})
-      return () => { alive = false }
+      // Only the fields the chip and the composer actually read take part in
+      // the comparison; a status ping that carries nothing new (same version,
+      // model, memory count, settings) must not repaint the row every 3s.
+      let seen = ''
+      const read = () =>
+        fetch('/dsh-telepathy/status')
+          .then((response) => (response.ok ? response.json() : null))
+          .then((payload) => {
+            if (!alive) return
+            const key = statusKey(payload)
+            if (key === seen) return
+            seen = key
+            setStatus(payload)
+            store.applySettings(payload?.client)
+          })
+          .catch(() => {})
+      void read()
+      const timer = setInterval(() => void read(), 3000)
+      return () => {
+        alive = false
+        clearInterval(timer)
+      }
     }, [])
+
+    React.useEffect(() => {
+      // Reserve the header row by growing the card itself: an inline
+      // `padding-top` beats every stylesheet a theme can throw at it. The card
+      // node can be replaced at any time — a theme switch, a hot reload, a
+      // session change — so the reservation follows whatever card hosts this
+      // row now instead of trusting the one seen on first mount.
+      let alive = true
+      let card = null
+      let restore = null
+      let tries = 0
+      let scheduled = false
+
+      const pad = (next) => {
+        if (next === card) return
+        if (restore !== null) restore()
+        card = next
+        restore = null
+        if (card === null) return
+        const before = card.style.getPropertyValue('padding-top')
+        card.style.setProperty('padding-top', ROW_SPACE + 'px', 'important')
+        restore = () => {
+          if (before === '') card.style.removeProperty('padding-top')
+          else card.style.setProperty('padding-top', before)
+        }
+      }
+
+      const apply = () => {
+        if (!alive) return
+        const next = hostRef.current === null ? null : hostRef.current.closest('[data-composer-card]')
+        if (next === null) {
+          // The overlay can be mounted before its card on first paint.
+          if (tries++ < 20) setTimeout(apply, 100)
+          return
+        }
+        pad(next)
+      }
+
+      const schedule = () => {
+        if (scheduled) return
+        scheduled = true
+        const run = () => {
+          scheduled = false
+          apply()
+        }
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run)
+        else setTimeout(run, 16)
+      }
+
+      const observer = typeof MutationObserver === 'function' && typeof document !== 'undefined'
+        ? new MutationObserver(schedule)
+        : null
+      if (observer !== null) observer.observe(document.body, { childList: true, subtree: true })
+
+      apply()
+      return () => {
+        alive = false
+        if (observer !== null) observer.disconnect()
+        if (restore !== null) restore()
+      }
+    }, [])
+
+    React.useEffect(() => {
+      // A composing IME is still spelling one word; the store must not treat
+      // those pauses as finished sentences. Listen on the document because the
+      // composer's editor node can be replaced by a theme or by re-render.
+      const start = () => store.setComposing(true)
+      const end = () => store.setComposing(false)
+      document.addEventListener('compositionstart', start, true)
+      document.addEventListener('compositionend', end, true)
+      return () => {
+        document.removeEventListener('compositionstart', start, true)
+        document.removeEventListener('compositionend', end, true)
+      }
+    }, [store])
 
     React.useEffect(() => {
       // Re-check on every render: the overlay entry is reused when the user
@@ -150,25 +435,45 @@ export function createHint(React, store, resolveSessionId) {
       : asking
         ? 'var(--dsw-alias-state-warn-primary)'
         : 'var(--dsw-alias-state-success-primary)'
+    // The chip speaks about the plugin's health only; the key hints belong to
+    // the suggestion pill, which is where they can actually be followed.
     const chipTitle = status === null
-      ? 'dsh-telepathy · 按 Tab 接受续写，Esc 忽略'
-      : `dsh-telepathy ${status.version ?? ''} · ${status.model?.provider ?? ''}/${status.model?.model ?? ''} · 长期记忆 ${status.memoryLines ?? 0} 条 · 按 Tab 接受，Esc 忽略`
+      ? 'dsh-telepathy · 状态读取中'
+      : `dsh-telepathy ${status.version ?? ''} · ${status.model?.provider ?? ''}/${status.model?.model ?? ''} · 长期记忆 ${status.memoryLines ?? 0} 条`
 
     const chipNode = h(
       'span',
       {
         style: chipStyle,
+        className: 'dsh-tp-frost',
         title: chipTitle,
         'data-dsh-telepathy': 'status',
         'data-state': asking ? 'asking' : error ? 'error' : 'ready',
       },
-      h('span', { 'aria-hidden': 'true', style: { color: chipDot, fontSize: 9, lineHeight: '12px' } }, '●'),
+      h('span', {
+        'aria-hidden': 'true',
+        className: asking ? 'dsh-tp-breathe' : undefined,
+        style: {
+          width: 7,
+          height: 7,
+          borderRadius: 999,
+          background: chipDot,
+          flex: '0 0 auto',
+          boxShadow: asking ? '0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent)' : 'none',
+        },
+      }),
       h('span', {}, chipLabel),
     )
 
+    // While the composer is submitting, the theme may animate the card into
+    // the transcript; the row must not travel with it. Keep the anchor mounted
+    // (it owns the card padding) and hide only what is painted.
+    const rowVisible = phase === 'plain'
+
     return h(
       'div',
-      { style: anchorStyle, 'data-dsh-telepathy': 'anchor' },
+      { ref: hostRef, style: rowVisible ? anchorStyle : { ...anchorStyle, display: 'none' }, 'data-dsh-telepathy': 'anchor' },
+      h('style', { dangerouslySetInnerHTML: { __html: SWEEP_CSS } }),
       h(
         'div',
         { style: rowStyle },
@@ -179,10 +484,12 @@ export function createHint(React, store, resolveSessionId) {
               'button',
               {
                 type: 'button',
+                className: 'dsh-tp-frost',
                 style: {
                   ...pillStyle,
                   opacity: visible ? 1 : 0,
                   transform: visible ? 'translateY(0)' : 'translateY(2px)',
+                  '--dsh-tp-ink': 'color-mix(in srgb, var(--dsw-alias-label-primary) 42%, transparent)',
                 },
                 title: '按 Tab 接受这段续写，Esc 忽略',
                 'aria-label': `续写：${prediction}。按 Tab 接受，Esc 忽略`,
@@ -190,9 +497,10 @@ export function createHint(React, store, resolveSessionId) {
                 onMouseDown: (event) => event.preventDefault(),
                 onClick: () => store.accept(),
               },
-              h('span', { style: arrowStyle, 'aria-hidden': 'true' }, '↳'),
-              h('span', { style: textStyle }, prediction),
-              h('span', { style: keyStyle, 'aria-hidden': 'true' }, 'Tab'),
+              h('i', { className: 'dsh-tp-sweep-soft', 'aria-hidden': 'true' }),
+              h('i', { className: 'dsh-tp-sweep', 'aria-hidden': 'true' }),
+              h('span', { style: textStyle, title: prediction }, prediction),
+              h('span', { className: 'dsh-tp-key', style: keyStyle, 'aria-hidden': 'true' }, 'Tab'),
             ),
       ),
     )

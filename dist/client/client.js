@@ -38,6 +38,29 @@
     "\u8FD9\u4E2Adraft",
     "draft \u662F"
   ];
+  var MEMORY_QUOTA = [
+    { type: "persona", lines: 1 },
+    // identity: name, role, relationship
+    { type: "user_communication", lines: 1 },
+    // how they want to be answered
+    { type: "user_behavior", lines: 1 },
+    // habits and decision style
+    { type: "user_hobby", lines: 1 },
+    // taste: writing, images, music, video
+    { type: "instruction", lines: 2 },
+    // standing rules and boundaries
+    { type: "work_fact", lines: 2 },
+    // project, stack, environment facts
+    { type: "work_method", lines: 1 },
+    // how this person gets work done
+    { type: "work_artifact", lines: 1 },
+    // documents, decks, files, formats
+    { type: "tool_experience", lines: 1 },
+    // the tools they actually reach for
+    { type: "episodic", lines: 1 }
+    // what happened, and when
+  ];
+  var DEFAULT_QUOTA = MEMORY_QUOTA.map((slot) => `${slot.type}${slot.lines}`).join(",");
 
   // src/shared/protocol.js
   var PREFIX = "/dsh-telepathy";
@@ -64,13 +87,16 @@
     profileLines: 8,
     profileChars: 120
   };
-  function clipDraft(value, limit = LIMITS.maxDraft) {
+  function clipDraft(value, options = {}) {
+    const resolved = typeof options === "number" ? { maxDraft: options } : options;
+    const limit = resolved.maxDraft ?? LIMITS.maxDraft;
+    const minDraft = resolved.minDraft ?? LIMITS.minDraft;
     if (typeof value !== "string") return "";
     const text = value.trimEnd();
     if (text === "") return "";
     if (text.trimStart().startsWith("/")) return "";
     if (/\s\/\S*$/.test(text)) return "";
-    if (text.trim().length < LIMITS.minDraft) return "";
+    if (text.trim().length < minDraft) return "";
     if (!text.includes("/") && text.trim().length >= 6) {
       const head = text.trimStart();
       const chineseRequest = ASSISTANT_REQUEST.chineseOpeners.some((opener) => head.startsWith(opener)) && ASSISTANT_REQUEST.addressedToAssistant.test(text);
@@ -87,7 +113,8 @@
   function withoutBrokenSurrogates(text) {
     return text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, "").replace(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "").replace(/\uFFFD/g, "");
   }
-  function cleanPrediction(raw, draft, limit = LIMITS.maxPrediction) {
+  function cleanPrediction(raw, draft, options = {}) {
+    const limit = typeof options === "number" ? options : options.maxPrediction ?? LIMITS.maxPrediction;
     if (typeof raw !== "string") return "";
     const line = withoutBrokenSurrogates(raw).replace(/\s+/g, " ").trim().replace(/^["'“”‘’`「」『』]+|["'“”‘’`「」『』]+$/g, "").trim();
     if (line === "") return "";
@@ -104,12 +131,15 @@
   }
 
   // src/client/store.js
-  var DEBOUNCE_MS = 280;
+  var DEBOUNCE_MS = 2e3;
+  var MIN_DEBOUNCE_MS = 1e3;
   function createStore(options = {}) {
     const fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
     const endpoint = options.endpoint ?? ROUTES.predict;
     const streamEndpoint = options.streamEndpoint ?? ROUTES.stream;
-    const debounceMs = options.debounceMs ?? DEBOUNCE_MS;
+    let debounceMs = options.debounceMs ?? DEBOUNCE_MS;
+    let minDraft = LIMITS.minDraft;
+    let maxPrediction = LIMITS.maxPrediction;
     const listeners = /* @__PURE__ */ new Set();
     let prediction = "";
     let draftAtRequest = "";
@@ -123,6 +153,8 @@
     let sessionId = null;
     let history = [];
     let lastDraft = "";
+    let composing = false;
+    let phase = "plain";
     function emit() {
       for (const listener of listeners) listener();
     }
@@ -147,12 +179,25 @@
       draftAtRequest = "";
       emit();
     }
+    function setComposing(next) {
+      const value = next === true;
+      if (value === composing) return;
+      composing = value;
+      if (composing) {
+        cancelRequest();
+        prediction = "";
+        draftAtRequest = "";
+        return;
+      }
+      schedule(lastDraft.trimEnd());
+    }
     function schedule(text) {
-      const draft = clipDraft(text);
+      const draft = clipDraft(text, { minDraft });
       if (draft === "") {
         clear();
         return;
       }
+      if (composing) return;
       if (draft === draftAtRequest) return;
       if (timer !== null) clearTimeout(timer);
       timer = setTimeout(() => {
@@ -200,6 +245,16 @@
         }
       }
     }
+    function applySettings(settings) {
+      if (!settings || typeof settings !== "object") return;
+      if (Number.isFinite(settings.debounceMs) && settings.debounceMs >= 0) {
+        debounceMs = Math.max(MIN_DEBOUNCE_MS, Math.trunc(settings.debounceMs));
+      }
+      if (Number.isFinite(settings.minDraftChars) && settings.minDraftChars >= 1) minDraft = settings.minDraftChars;
+      if (Number.isFinite(settings.maxPredictionChars) && settings.maxPredictionChars >= 8) {
+        maxPrediction = settings.maxPredictionChars;
+      }
+    }
     function stillRelevant(draft) {
       const current = lastDraft.trimEnd();
       return current === draft || current.startsWith(draft);
@@ -216,11 +271,11 @@
         return true;
       }
       if (typeof payload?.text === "string") {
-        prediction = cleanPrediction(payload.text, draft);
+        prediction = cleanPrediction(payload.text, draft, { maxPrediction });
         emit();
       }
       if (typeof payload?.prediction === "string") {
-        prediction = payload.prediction.length > LIMITS.maxPrediction ? "" : payload.prediction;
+        prediction = payload.prediction.length > maxPrediction ? "" : payload.prediction;
         emit();
       }
       return true;
@@ -258,7 +313,7 @@
       const payload = await response.json();
       if (controller !== current) return;
       const text = typeof payload?.prediction === "string" ? payload.prediction : "";
-      prediction = text.length > LIMITS.maxPrediction ? "" : text;
+      prediction = text.length > maxPrediction ? "" : text;
       emit();
     }
     return {
@@ -269,11 +324,16 @@
       snapshot() {
         return { prediction, pending: timer !== null, asking, error, draft: lastDraft };
       },
+      /** The composer's phase, so a send can be told apart from a deletion. */
+      setPhase(next) {
+        if (typeof next === "string" && next !== "") phase = next;
+      },
       /** Called on every draft change from the composer. */
       onDraft(text) {
         const raw = String(text ?? "");
         const trimmed = raw.trimEnd();
-        if (trimmed === "" && lastDraft.trim().length >= 8) {
+        const sending = phase === "submitting" || phase === "sending";
+        if (trimmed === "" && sending && lastDraft.trim().length >= 8) {
           const finished = lastDraft.trim().slice(0, LIMITS.historyChars);
           history = [...history, finished].slice(-LIMITS.historyMessages);
         }
@@ -292,6 +352,8 @@
         const capture = typeof actions?.capture === "function" ? actions.capture : null;
         accept = insertText === null && setDraft === null ? null : { insertText, setDraft, capture };
       },
+      /** @param {boolean} next */
+      setComposing,
       /** Bind the store to the session whose composer it serves. */
       setSessionId(next) {
         const value = typeof next === "string" && next !== "" ? next : null;
@@ -339,6 +401,8 @@
       report(kind, detail) {
         report(kind, detail);
       },
+      /** Adopt host-configured limits (called once from the status read). */
+      applySettings,
       dismiss: clear,
       /** One heartbeat per page, so the host can prove the entry is live. */
       announce(sessionKey) {
@@ -368,83 +432,254 @@
   }
 
   // src/client/hint.js
+  var ROW_HEIGHT = 22;
+  var ROW_SPACE = 36;
+  function statusKey(payload) {
+    return JSON.stringify([
+      payload?.version ?? null,
+      payload?.model?.provider ?? null,
+      payload?.model?.model ?? null,
+      payload?.memoryLines ?? null,
+      payload?.client ?? null
+    ]);
+  }
+  var SWEEP_CSS = `
+/* Frosted glass (the chosen "deep matte" material): one translucent layer over
+   the page, a hairline top catch-light, and a soft shadow underneath. It is
+   neutral by construction \u2014 every colour comes from theme tokens, so the same
+   rules read as dark smoke on a dark theme and as white frost on a light one. */
+.dsh-tp-frost {
+  /* Variant C of the design sheet, copied value for value: in a light theme it
+     is white glass, in a dark theme a matte smoked pane. The palette follows
+     the app theme because DSH mirrors html[data-ds-theme-source] into
+     nativeTheme.themeSource, which drives prefers-color-scheme. */
+  position: relative;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.92) 0%, rgba(255,255,255,.66) 40%, rgba(255,255,255,.58) 60%, rgba(255,255,255,.86) 100%);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  backdrop-filter: blur(10px) saturate(1.2);
+  border: 0;
+  color: #5c6a79;
+  box-shadow:
+    -1px -1px 2px rgba(255,255,255,.95),
+    1px 2px 3px rgba(97,102,107,.16),
+    0 8px 16px -8px rgba(97,102,107,.28),
+    0 10px 24px -8px rgba(80,100,130,.35),
+    0 2px 5px rgba(80,100,130,.18);
+}
+/* Cut edge: bright at the top, a second sliver of light at the bottom. */
+.dsh-tp-frost::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(180deg,
+    rgba(255,255,255,1) 0%,
+    rgba(255,255,255,.6) 10%,
+    rgba(140,160,185,.18) 30%,
+    rgba(140,160,185,.10) 70%,
+    rgba(255,255,255,.75) 92%,
+    rgba(255,255,255,1) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+/* Curved reflection just under the top edge. */
+.dsh-tp-frost::after {
+  content: "";
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  top: 1px;
+  height: 40%;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255,255,255,.9), rgba(255,255,255,0));
+  filter: blur(1.4px);
+  pointer-events: none;
+}
+.dsh-tp-key {
+  flex-shrink: 0;
+  align-self: center;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(120,140,165,.3);
+  background: rgba(255,255,255,.5);
+  color: #64717f;
+  font-size: 9px;
+  line-height: 14px;
+  font-family: ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  .dsh-tp-frost {
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.055) 0%, rgba(255,255,255,.02) 30%, rgba(255,255,255,.012) 62%, rgba(255,255,255,.045) 100%),
+      color-mix(in srgb, var(--dsw-alias-bg-base) 97%, transparent);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    color: #aebbc9;
+    box-shadow:
+      -1px -1px 2px rgba(255,255,255,.10),
+      1px 2px 3px rgba(0,0,0,.35),
+      0 10px 22px -10px rgba(0,0,0,.55);
+  }
+  .dsh-tp-frost::before {
+    background: linear-gradient(180deg,
+      rgba(255,255,255,.22) 0%,
+      rgba(255,255,255,0) 30%,
+      rgba(255,255,255,0) 76%,
+      rgba(255,255,255,.12) 100%);
+  }
+  .dsh-tp-frost::after {
+    opacity: .18;
+    background: linear-gradient(180deg,
+      rgba(255,255,255,.55) 0%,
+      rgba(255,255,255,.20) 26%,
+      rgba(255,255,255,.05) 58%,
+      rgba(255,255,255,0) 100%);
+  }
+  .dsh-tp-key {
+    color: #95a3b3;
+    border-color: rgba(255,255,255,.18);
+    background: rgba(255,255,255,.06);
+  }
+}
+@keyframes dsh-tp-breathe {
+  0%, 100% { opacity: .45; transform: scale(.92); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+.dsh-tp-breathe { animation: dsh-tp-breathe 2.8s cubic-bezier(.45,0,.55,1) infinite; }
+@keyframes dsh-tp-sweep { from { background-position: 130% 0; } to { background-position: -30% 0; } }
+.dsh-tp-sweep {
+  position: absolute; inset: -1px; border-radius: 11px; pointer-events: none;
+  padding: 1px;
+  background-image: linear-gradient(100deg,
+    transparent 0%, transparent 26%,
+    color-mix(in srgb, var(--dsh-tp-ink, #5b6673) 45%, transparent) 40%,
+    var(--dsh-tp-ink, #5b6673) 50%,
+    color-mix(in srgb, var(--dsh-tp-ink, #5b6673) 45%, transparent) 60%,
+    transparent 74%, transparent 100%);
+  background-size: 260% 100%;
+  background-repeat: no-repeat;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: dsh-tp-sweep 2.8s linear infinite;
+}
+.dsh-tp-sweep-soft {
+  position: absolute; inset: -1px; border-radius: 11px; pointer-events: none;
+  padding: 2px;
+  background-image: linear-gradient(100deg,
+    transparent 0%, transparent 30%,
+    color-mix(in srgb, var(--dsh-tp-ink, #5b6673) 30%, transparent) 44%,
+    color-mix(in srgb, var(--dsh-tp-ink, #5b6673) 30%, transparent) 56%,
+    transparent 70%, transparent 100%);
+  background-size: 260% 100%;
+  background-repeat: no-repeat;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: dsh-tp-sweep 2.8s linear infinite;
+}
+
+/* The Claude-style theme flies a cloned ghost of the composer card into the
+   transcript while sending; the chip must not ride along inside that clone.
+   The clone shares the document, so one rule hides the row everywhere it is
+   cloned to. */
+[data-dsh-claude-send-ghost] [data-dsh-telepathy],
+[data-dsh-claude-send-flight] [data-dsh-telepathy] { display: none !important; }
+`;
   function createHint(React, store, resolveSessionId2) {
     const h = React.createElement;
     const anchorStyle = { position: "relative", width: "100%", height: 0 };
     const rowStyle = {
       position: "absolute",
-      left: 8,
-      maxWidth: "calc(100% - 16px)",
-      bottom: "calc(100% + 6px)",
+      top: 6,
+      left: 12,
+      right: 12,
+      height: ROW_HEIGHT,
       display: "flex",
       alignItems: "center",
+      flexWrap: "nowrap",
+      minWidth: 0,
       gap: 6,
+      zIndex: 5,
       pointerEvents: "none"
     };
     const chipStyle = {
       display: "inline-flex",
       alignItems: "center",
-      gap: 4,
-      padding: "1px 6px",
+      flexShrink: 0,
+      whiteSpace: "nowrap",
+      gap: 8,
+      height: 24,
+      padding: "0 11px 0 10px",
       borderRadius: 999,
-      border: "1px solid var(--dsw-alias-border-l1)",
-      background: "var(--dsw-alias-bg-overlay)",
-      color: "var(--dsw-alias-label-secondary)",
       font: "inherit",
-      fontSize: 10,
-      lineHeight: "14px",
-      opacity: 0.72,
+      fontSize: 10.5,
+      lineHeight: 1,
+      letterSpacing: ".4px",
       pointerEvents: "auto",
       cursor: "default",
       userSelect: "none"
     };
     const pillStyle = {
-      display: "inline-flex",
+      position: "relative",
+      display: "flex",
       alignItems: "center",
-      gap: 6,
-      maxWidth: "min(72%, 420px)",
-      padding: "3px 8px 3px 7px",
+      gap: 8,
+      minWidth: 0,
+      flex: "0 1 auto",
+      maxWidth: "100%",
+      height: 30,
+      padding: "0 12px",
       borderRadius: 999,
-      border: "1px solid var(--dsw-alias-border-l2)",
-      background: "var(--dsw-alias-bg-overlay)",
-      color: "var(--dsw-alias-label-secondary)",
       font: "inherit",
-      fontSize: 12,
-      lineHeight: "18px",
+      fontSize: 11.5,
+      lineHeight: 1,
       cursor: "pointer",
       userSelect: "none",
       pointerEvents: "auto",
       zIndex: 2,
       transition: "opacity 140ms ease, transform 140ms ease"
     };
-    const arrowStyle = {
-      fontSize: 11,
-      opacity: 0.7,
-      color: "var(--dsw-alias-label-secondary)"
-    };
     const textStyle = {
+      /* One line, ellipsis, full text on hover. A wrapping pill competes with the
+         composer for the eye and pushes the Tab keycap far right; a single line
+         keeps the height constant however long the continuation is. */
+      flex: "1 1 auto",
+      minWidth: 0,
       overflow: "hidden",
       textOverflow: "ellipsis",
       whiteSpace: "nowrap",
-      color: "var(--dsw-alias-label-primary)"
+      lineHeight: 1,
+      textAlign: "left",
+      color: "inherit"
     };
     const keyStyle = {
-      padding: "0 4px",
-      borderRadius: 4,
-      border: "1px solid var(--dsw-alias-border-l1)",
-      fontSize: 10,
-      lineHeight: "14px",
-      color: "var(--dsw-alias-label-secondary)"
+      flexShrink: 0,
+      alignSelf: "center",
+      whiteSpace: "nowrap"
     };
     return function Hint(props) {
       const { useInput, inputActions } = props ?? {};
+      const hostRef = React.useRef(null);
       const draft = typeof useInput === "function" ? useInput((state) => state?.draft ?? "") : "";
+      const phase = typeof useInput === "function" ? useInput((state) => state?.phase ?? "plain") : "plain";
       const [, redraw] = React.useState(0);
       const [visible, setVisible] = React.useState(false);
       const [status, setStatus] = React.useState(null);
       React.useEffect(() => {
         return store.subscribe(() => redraw((value) => value + 1));
       }, []);
+      React.useEffect(() => {
+        store.setPhase(phase);
+      }, [phase]);
       React.useEffect(() => {
         store.setAccept({
           insertText: typeof inputActions?.insertText === "function" ? (text, span) => inputActions.insertText(text, span) : null,
@@ -458,14 +693,80 @@
       }, [draft]);
       React.useEffect(() => {
         let alive = true;
-        fetch("/dsh-telepathy/status").then((response) => response.ok ? response.json() : null).then((payload) => {
-          if (alive) setStatus(payload);
+        let seen = "";
+        const read = () => fetch("/dsh-telepathy/status").then((response) => response.ok ? response.json() : null).then((payload) => {
+          if (!alive) return;
+          const key = statusKey(payload);
+          if (key === seen) return;
+          seen = key;
+          setStatus(payload);
+          store.applySettings(payload?.client);
         }).catch(() => {
         });
+        void read();
+        const timer = setInterval(() => void read(), 3e3);
         return () => {
           alive = false;
+          clearInterval(timer);
         };
       }, []);
+      React.useEffect(() => {
+        let alive = true;
+        let card = null;
+        let restore = null;
+        let tries = 0;
+        let scheduled = false;
+        const pad = (next) => {
+          if (next === card) return;
+          if (restore !== null) restore();
+          card = next;
+          restore = null;
+          if (card === null) return;
+          const before = card.style.getPropertyValue("padding-top");
+          card.style.setProperty("padding-top", ROW_SPACE + "px", "important");
+          restore = () => {
+            if (before === "") card.style.removeProperty("padding-top");
+            else card.style.setProperty("padding-top", before);
+          };
+        };
+        const apply = () => {
+          if (!alive) return;
+          const next = hostRef.current === null ? null : hostRef.current.closest("[data-composer-card]");
+          if (next === null) {
+            if (tries++ < 20) setTimeout(apply, 100);
+            return;
+          }
+          pad(next);
+        };
+        const schedule = () => {
+          if (scheduled) return;
+          scheduled = true;
+          const run = () => {
+            scheduled = false;
+            apply();
+          };
+          if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+          else setTimeout(run, 16);
+        };
+        const observer = typeof MutationObserver === "function" && typeof document !== "undefined" ? new MutationObserver(schedule) : null;
+        if (observer !== null) observer.observe(document.body, { childList: true, subtree: true });
+        apply();
+        return () => {
+          alive = false;
+          if (observer !== null) observer.disconnect();
+          if (restore !== null) restore();
+        };
+      }, []);
+      React.useEffect(() => {
+        const start = () => store.setComposing(true);
+        const end = () => store.setComposing(false);
+        document.addEventListener("compositionstart", start, true);
+        document.addEventListener("compositionend", end, true);
+        return () => {
+          document.removeEventListener("compositionstart", start, true);
+          document.removeEventListener("compositionend", end, true);
+        };
+      }, [store]);
       React.useEffect(() => {
         const sessionId = typeof resolveSessionId2 === "function" ? resolveSessionId2() : void 0;
         store.setSessionId(sessionId);
@@ -482,21 +783,35 @@
       }, [prediction]);
       const chipLabel = `\u5FC3\u6709\u7075\u7280 \xB7 ${asking ? "\u5728\u60F3" : error ? "\u79BB\u7EBF" : "\u5F85\u547D"}`;
       const chipDot = error ? "var(--dsw-alias-state-error-primary)" : asking ? "var(--dsw-alias-state-warn-primary)" : "var(--dsw-alias-state-success-primary)";
-      const chipTitle = status === null ? "dsh-telepathy \xB7 \u6309 Tab \u63A5\u53D7\u7EED\u5199\uFF0CEsc \u5FFD\u7565" : `dsh-telepathy ${status.version ?? ""} \xB7 ${status.model?.provider ?? ""}/${status.model?.model ?? ""} \xB7 \u957F\u671F\u8BB0\u5FC6 ${status.memoryLines ?? 0} \u6761 \xB7 \u6309 Tab \u63A5\u53D7\uFF0CEsc \u5FFD\u7565`;
+      const chipTitle = status === null ? "dsh-telepathy \xB7 \u72B6\u6001\u8BFB\u53D6\u4E2D" : `dsh-telepathy ${status.version ?? ""} \xB7 ${status.model?.provider ?? ""}/${status.model?.model ?? ""} \xB7 \u957F\u671F\u8BB0\u5FC6 ${status.memoryLines ?? 0} \u6761`;
       const chipNode = h(
         "span",
         {
           style: chipStyle,
+          className: "dsh-tp-frost",
           title: chipTitle,
           "data-dsh-telepathy": "status",
           "data-state": asking ? "asking" : error ? "error" : "ready"
         },
-        h("span", { "aria-hidden": "true", style: { color: chipDot, fontSize: 9, lineHeight: "12px" } }, "\u25CF"),
+        h("span", {
+          "aria-hidden": "true",
+          className: asking ? "dsh-tp-breathe" : void 0,
+          style: {
+            width: 7,
+            height: 7,
+            borderRadius: 999,
+            background: chipDot,
+            flex: "0 0 auto",
+            boxShadow: asking ? "0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent)" : "none"
+          }
+        }),
         h("span", {}, chipLabel)
       );
+      const rowVisible = phase === "plain";
       return h(
         "div",
-        { style: anchorStyle, "data-dsh-telepathy": "anchor" },
+        { ref: hostRef, style: rowVisible ? anchorStyle : { ...anchorStyle, display: "none" }, "data-dsh-telepathy": "anchor" },
+        h("style", { dangerouslySetInnerHTML: { __html: SWEEP_CSS } }),
         h(
           "div",
           { style: rowStyle },
@@ -505,10 +820,12 @@
             "button",
             {
               type: "button",
+              className: "dsh-tp-frost",
               style: {
                 ...pillStyle,
                 opacity: visible ? 1 : 0,
-                transform: visible ? "translateY(0)" : "translateY(2px)"
+                transform: visible ? "translateY(0)" : "translateY(2px)",
+                "--dsh-tp-ink": "color-mix(in srgb, var(--dsw-alias-label-primary) 42%, transparent)"
               },
               title: "\u6309 Tab \u63A5\u53D7\u8FD9\u6BB5\u7EED\u5199\uFF0CEsc \u5FFD\u7565",
               "aria-label": `\u7EED\u5199\uFF1A${prediction}\u3002\u6309 Tab \u63A5\u53D7\uFF0CEsc \u5FFD\u7565`,
@@ -516,9 +833,10 @@
               onMouseDown: (event) => event.preventDefault(),
               onClick: () => store.accept()
             },
-            h("span", { style: arrowStyle, "aria-hidden": "true" }, "\u21B3"),
-            h("span", { style: textStyle }, prediction),
-            h("span", { style: keyStyle, "aria-hidden": "true" }, "Tab")
+            h("i", { className: "dsh-tp-sweep-soft", "aria-hidden": "true" }),
+            h("i", { className: "dsh-tp-sweep", "aria-hidden": "true" }),
+            h("span", { style: textStyle, title: prediction }, prediction),
+            h("span", { className: "dsh-tp-key", style: keyStyle, "aria-hidden": "true" }, "Tab")
           )
         )
       );
@@ -526,25 +844,37 @@
   }
 
   // src/client/keys.js
-  function installKeys(store, { cardSelector = "[data-composer-card]", targetWindow = globalThis.window } = {}) {
+  function installKeys(store, {
+    cardSelector = "[data-composer-card]",
+    editorSelector = '[contenteditable="true"], textarea, input',
+    targetWindow = globalThis.window
+  } = {}) {
     function inCard(target) {
       return typeof target?.closest === "function" && target.closest(cardSelector) !== null;
+    }
+    function inEditor(target) {
+      if (typeof target?.closest !== "function") return false;
+      if (target.isContentEditable === true) return true;
+      return target.closest(editorSelector) !== null;
     }
     function onKeyDown(event) {
       const { prediction } = store.snapshot();
       if (prediction === "") return;
       if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.isComposing === true || event.keyCode === 229) return;
       const target = event.target;
-      if (!inCard(target)) return;
+      if (!inCard(target) || !inEditor(target)) return;
       if (event.key === "Tab" && !event.shiftKey) {
-        event.preventDefault();
-        event.stopPropagation();
-        event.stopImmediatePropagation();
         const accepted = store.accept();
         store.report("tab", {
           accepted,
           target: typeof target?.tagName === "string" ? target.tagName.toLowerCase() : "unknown"
         });
+        if (accepted) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+        }
         return;
       }
       if (event.key === "Escape") {
@@ -576,6 +906,241 @@
     }
   }
 
+  // src/client/settings.js
+  var GROUPS = [
+    {
+      title: "\u6A21\u578B",
+      hint: "\u7559\u7A7A\u5C31\u7528 DSH \u91CC\u5F53\u524D\u914D\u7F6E\u7684\u6A21\u578B\u3002",
+      fields: [
+        { key: "model", label: "\u6A21\u578B", kind: "text", placeholder: "\u4F8B\u5982 opencode-go/glm-5.3-flash" },
+        { key: "temperature", label: "\u91C7\u6837\u6E29\u5EA6", kind: "number", step: 0.1 }
+      ]
+    },
+    {
+      title: "\u957F\u671F\u8BB0\u5FC6",
+      hint: "\u4ECE\u8BB0\u5FC6\u63D2\u4EF6\u843D\u76D8\u7684\u6587\u4EF6\u6216\u6570\u636E\u5E93\u91CC\u6311\u51E0\u884C\uFF0C\u9001\u8FDB\u63D0\u793A\u8BCD\u3002",
+      fields: [
+        { key: "memoryLimit", label: "\u6761\u6570\u4E0A\u9650", kind: "number", suffix: "\u884C" },
+        { key: "memoryLineChars", label: "\u5355\u6761\u957F\u5EA6", kind: "number", suffix: "\u5B57" },
+        { key: "quota", label: "\u7C7B\u578B\u914D\u989D", kind: "text", placeholder: "persona1,episodic2,\u2026" },
+        { key: "memoryCacheMs", label: "\u7F13\u5B58\u65F6\u957F", kind: "number", suffix: "ms" },
+        { key: "memoryDb", label: "\u8BB0\u5FC6\u5E93\u8DEF\u5F84", kind: "text", placeholder: "\u7559\u7A7A\u8BFB\u53D6\u9ED8\u8BA4\u4F4D\u7F6E" },
+        { key: "memoryPaths", label: "\u989D\u5916\u8BB0\u5FC6\u8DEF\u5F84", kind: "list", placeholder: "\u4E00\u884C\u4E00\u4E2A\u6587\u4EF6\u6216\u76EE\u5F55" }
+      ]
+    },
+    {
+      title: "\u672C\u4F1A\u8BDD",
+      hint: "\u8BFB\u591A\u5C11\u6700\u8FD1\u7684\u5BF9\u8BDD\uFF0C\u4EE5\u53CA\u672C\u9875\u5DF2\u7ECF\u8BF4\u5B8C\u7684\u53E5\u5B50\u3002",
+      fields: [
+        { key: "conversationMessages", label: "\u4F1A\u8BDD\u6D88\u606F\u6761\u6570", kind: "number", suffix: "\u6761" },
+        { key: "conversationMessageChars", label: "\u5355\u6761\u4F1A\u8BDD\u957F\u5EA6", kind: "number", suffix: "\u5B57" },
+        { key: "historyMessages", label: "\u672C\u9875\u53E5\u5B50\u6761\u6570", kind: "number", suffix: "\u53E5" },
+        { key: "historyChars", label: "\u5355\u53E5\u957F\u5EA6", kind: "number", suffix: "\u5B57" }
+      ]
+    },
+    {
+      title: "\u884C\u4E3A",
+      hint: "\u4EC0\u4E48\u65F6\u5019\u4E0D\u731C\u3001\u731C\u591A\u957F\u3001\u7B49\u591A\u4E45\u3002",
+      fields: [
+        { key: "minDraftChars", label: "\u6700\u5C11\u5B57\u6570", kind: "number", suffix: "\u5B57" },
+        { key: "maxDraftChars", label: "\u8349\u7A3F\u4E0A\u9650", kind: "number", suffix: "\u5B57" },
+        { key: "maxPredictionChars", label: "\u7EED\u5199\u4E0A\u9650", kind: "number", suffix: "\u5B57" },
+        { key: "callTimeoutMs", label: "\u8D85\u65F6", kind: "number", suffix: "ms" },
+        { key: "debounceMs", label: "\u8F93\u5165\u9632\u6296", kind: "number", suffix: "ms\uFF08\u6700\u4F4E 1000\uFF09", min: 1e3 }
+      ]
+    }
+  ];
+  var FIELD_KEYS = GROUPS.flatMap((group) => group.fields.map((field) => field.key));
+  function resolveEntryId(configForms) {
+    try {
+      const snapshot = configForms.describe().getSnapshot();
+      const namespaces = snapshot?.view?.namespaces;
+      if (Array.isArray(namespaces)) {
+        for (const entry of namespaces) {
+          const id = String(entry?.namespace ?? entry?.id ?? entry?.name ?? "");
+          if (/telepathy/i.test(id)) return id;
+        }
+      }
+    } catch {
+    }
+    return "dsh-telepathy";
+  }
+  function toInputValue(field, value) {
+    if (field.kind === "list") return Array.isArray(value) ? value.join("\n") : "";
+    return value === void 0 || value === null ? "" : String(value);
+  }
+  function fromInputValue(field, text) {
+    if (field.kind === "list") {
+      return String(text).split("\n").map((line) => line.trim()).filter((line) => line !== "");
+    }
+    if (field.kind === "number") {
+      const number = Number(text);
+      return Number.isFinite(number) ? number : void 0;
+    }
+    return String(text);
+  }
+  function createSettingsPage(React, configForms) {
+    const h = React.createElement;
+    const { useEffect, useMemo, useState } = React;
+    const serviceOf = () => typeof configForms === "function" ? configForms() : configForms;
+    const textStyle = {
+      width: "100%",
+      boxSizing: "border-box",
+      padding: "5px 8px",
+      borderRadius: 8,
+      border: "1px solid var(--dsw-alias-border-l1)",
+      background: "var(--dsw-alias-bg-overlay)",
+      color: "var(--dsw-alias-label-primary)",
+      font: "inherit",
+      fontSize: 13
+    };
+    const labelStyle = { fontSize: 13, color: "var(--dsw-alias-label-primary)" };
+    const hintStyle = { fontSize: 12, color: "var(--dsw-alias-label-secondary)", lineHeight: 1.5 };
+    const rowStyle = {
+      display: "grid",
+      gridTemplateColumns: "150px minmax(0, 1fr)",
+      gap: 12,
+      alignItems: "center",
+      padding: "8px 0",
+      borderTop: "1px solid var(--dsw-alias-border-l2)"
+    };
+    function Field({ field, value, onChange }) {
+      const input = field.kind === "list" ? h("textarea", {
+        "data-field": field.key,
+        value: toInputValue(field, value),
+        placeholder: field.placeholder,
+        rows: 3,
+        style: { ...textStyle, resize: "vertical" },
+        onChange: (event) => onChange(fromInputValue(field, event.target.value))
+      }) : h("input", {
+        "data-field": field.key,
+        type: field.kind === "number" ? "number" : "text",
+        value: toInputValue(field, value),
+        placeholder: field.placeholder,
+        step: field.step,
+        min: field.min,
+        style: textStyle,
+        onChange: (event) => onChange(fromInputValue(field, event.target.value))
+      });
+      return h(
+        "div",
+        { style: rowStyle },
+        h(
+          "div",
+          { style: { display: "flex", alignItems: "baseline", gap: 6 } },
+          h("span", { style: labelStyle }, field.label),
+          field.suffix ? h("span", { style: hintStyle }, field.suffix) : null
+        ),
+        input
+      );
+    }
+    return function TelepathySettingsPage(props) {
+      const injected = typeof props?.injected === "function" ? props.injected() : props;
+      const service = injected?.configForms ?? serviceOf();
+      const entryId = useMemo(() => resolveEntryId(service), [service]);
+      const [snapshot, setSnapshot] = useState(() => {
+        try {
+          return service.get(entryId).getSnapshot();
+        } catch {
+          return { status: "loading", value: void 0 };
+        }
+      });
+      const [edits, setEdits] = useState({});
+      const [saving, setSaving] = useState(false);
+      const [notice, setNotice] = useState(null);
+      useEffect(() => {
+        if (!service) return void 0;
+        const form = service.get(entryId);
+        const sync = () => setSnapshot(form.getSnapshot());
+        sync();
+        return form.subscribe(sync);
+      }, [service, entryId]);
+      const value = snapshot?.value && typeof snapshot.value === "object" ? snapshot.value : {};
+      const writable = snapshot?.writable !== false;
+      const dirty = Object.keys(edits).length > 0;
+      const save = async () => {
+        if (!service || !dirty) return;
+        setSaving(true);
+        setNotice(null);
+        try {
+          const form = service.get(entryId);
+          const ops = Object.entries(edits).filter(([, next]) => next !== void 0).map(([key, next]) => {
+            const value2 = key === "debounceMs" ? Math.max(1e3, Math.trunc(Number(next) || 0)) : next;
+            return { op: "set", path: [key], value: value2 };
+          });
+          const ok = ops.length === 0 ? true : await form.mutate(ops, snapshot?.revision);
+          setNotice(ok ? { kind: "ok", text: "\u5DF2\u4FDD\u5B58\uFF0C\u9A6C\u4E0A\u751F\u6548\uFF0C\u4E0D\u7528\u91CD\u542F\u3002" } : { kind: "error", text: "\u4FDD\u5B58\u88AB\u62D2\u7EDD\uFF0C\u8BF7\u91CD\u8BD5\u3002" });
+          if (ok) setEdits({});
+        } catch (error) {
+          setNotice({ kind: "error", text: String(error?.message ?? error) });
+        } finally {
+          setSaving(false);
+        }
+      };
+      const header = h(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: 12, padding: "4px 0 10px" } },
+        h(
+          "div",
+          { style: { flex: 1 } },
+          h("div", { style: { fontSize: 15, fontWeight: 600, color: "var(--dsw-alias-label-primary)" } }, "\u5FC3\u6709\u7075\u7280"),
+          h("div", { style: hintStyle }, "DSH \u8F93\u5165\u6846\u91CC\u7684\u7EED\u5199\u9884\u6D4B\uFF1A\u5168\u90E8\u53C2\u6570\u90FD\u5728\u8FD9\u91CC\uFF0C\u6539\u5B8C\u4FDD\u5B58\u5373\u53EF\u3002")
+        ),
+        h("button", {
+          type: "button",
+          onClick: save,
+          disabled: saving || !dirty || !writable,
+          style: {
+            padding: "6px 14px",
+            borderRadius: 8,
+            border: "1px solid var(--dsw-alias-border-l1)",
+            background: dirty ? "var(--dsw-alias-bg-overlay)" : "transparent",
+            color: "var(--dsw-alias-label-primary)",
+            font: "inherit",
+            fontSize: 13,
+            cursor: dirty && !saving ? "pointer" : "default",
+            opacity: saving || !dirty ? 0.55 : 1
+          }
+        }, saving ? "\u4FDD\u5B58\u4E2D\u2026" : "\u4FDD\u5B58")
+      );
+      const status = (() => {
+        if (!service) return "\u8BBE\u7F6E\u670D\u52A1\u672A\u5C31\u7EEA";
+        if (snapshot?.status === "loading") return "\u6B63\u5728\u8BFB\u53D6\u914D\u7F6E\u2026";
+        if (snapshot?.status === "missing") return "\u8FD9\u53F0 DSH \u8FD8\u6CA1\u628A\u7075\u7280\u6CE8\u518C\u6210\u53EF\u914D\u7F6E\u9879\uFF0C\u5148\u91CD\u542F\u4E00\u6B21\u3002";
+        if (writable === false) return "\u5F53\u524D\u914D\u7F6E\u53EA\u8BFB\u3002";
+        return null;
+      })();
+      return h(
+        "div",
+        { style: { display: "flex", flexDirection: "column", padding: "4px 2px 24px" } },
+        header,
+        status ? h("div", { style: hintStyle }, status) : null,
+        notice ? h("div", { style: { ...hintStyle, color: notice.kind === "ok" ? "var(--dsw-alias-state-success-primary)" : "var(--dsw-alias-state-error-primary)" } }, notice.text) : null,
+        ...GROUPS.map(
+          (group) => h(
+            "section",
+            { key: group.title, style: { marginTop: 14 } },
+            h("div", { style: { fontSize: 13, fontWeight: 600, color: "var(--dsw-alias-label-primary)" } }, group.title),
+            h("div", { style: { ...hintStyle, marginBottom: 2 } }, group.hint),
+            ...group.fields.map(
+              (field) => h(Field, {
+                key: field.key,
+                field,
+                value: Object.prototype.hasOwnProperty.call(edits, field.key) ? edits[field.key] : value[field.key],
+                onChange: (next) => setEdits((current) => ({ ...current, [field.key]: next }))
+              })
+            )
+          )
+        ),
+        h(
+          "div",
+          { style: { ...hintStyle, marginTop: 16 } },
+          "\u8FD9\u4E9B\u503C\u5199\u8FDB profile \u7684\u63D2\u4EF6\u914D\u7F6E\uFF1B\u4FDD\u5B58\u540E\u7075\u7280\u5F53\u573A\u6362\u7528\u65B0\u503C\uFF0C\u4E0D\u7528\u91CD\u542F\u3002"
+        )
+      );
+    };
+  }
+
   // src/client/entry.js
   window.__ModuleLoader__.load({
     id: "dsh-telepathy",
@@ -598,6 +1163,19 @@
             )
           );
           ctx.effect(() => installKeys(store));
+          const SettingsPage = createSettingsPage(React, () => ctx.get("configForms"));
+          ctx.slots.inject(
+            "settings.section",
+            () => ctx.slots.register(
+              {
+                name: "settings.section",
+                id: "dsh-telepathy",
+                order: 45,
+                label: () => "\u5FC3\u6709\u7075\u7280"
+              },
+              SettingsPage
+            )
+          );
         }
       };
     }
