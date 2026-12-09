@@ -6,14 +6,16 @@
  * attempt has a deadline, because a late hint is worse than no hint, and the
  * model is the user's own configured one unless they pinned another.
  */
-import { LIMITS, cleanPrediction, normalizeModel, normalizeProfile } from '../shared/protocol.js'
+import { LIMITS, cleanPrediction, normalizeModel } from '../shared/protocol.js'
 import { streamPrediction } from './predict.js'
 import { CONTEXT_LIMITS } from './context.js'
 
 /** Cheapest reasoning first: thinking is what makes a 1s hint take 2.5s. */
 const EFFORT_CANDIDATES = ['minimal', 'low', undefined]
 
-const CALL_CONFIG = { maxTokens: 0, temperature: 0.2 }
+/** Mirrors DEFAULT_CONFIG.temperature in `config.js`: guessing intent needs
+ *  sampling room, and 0.2 only ever reproduced the most literal next words. */
+const CALL_CONFIG = { maxTokens: 0, temperature: 0.7 }
 
 /** Rough token budget for a continuation of `chars` characters: Chinese runs about two tokens a character, plus a little room for the model's own preamble. */
 function tokenBudget(chars) {
@@ -25,7 +27,6 @@ function settingsOf(configured) {
   const source = configured && typeof configured === 'object' ? configured : {}
   return {
     model: typeof source.model === 'string' ? source.model : '',
-    profile: source.profile,
     minDraft: Number.isFinite(source.minDraftChars) ? source.minDraftChars : undefined,
     maxDraft: Number.isFinite(source.maxDraftChars) ? source.maxDraftChars : undefined,
     maxPrediction: Number.isFinite(source.maxPredictionChars) ? source.maxPredictionChars : undefined,
@@ -55,10 +56,9 @@ export function resolveModel(selection, override, configured) {
   return { provider: 'unknown', model: 'unknown' }
 }
 
-/** Providers reject effort levels an adapter does not declare; try the next one. */
-function isUnsupportedEffort(error) {
-  const message = error instanceof Error ? error.message : String(error)
-  return message.includes('does not support reasoning effort')
+/** A cancelled or timed-out attempt is not something another effort can fix. */
+function isAbort(error) {
+  return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')
 }
 
 function describe(error) {
@@ -104,8 +104,8 @@ export function pluginFacts(route, memoryUsed, configured) {
  */
 export async function predict(ctx, { draft, model, history = [], conversation = [], memory = [], onDelta, debug: verbose = false }, configured) {
   const settings = settingsOf(configured)
-  const profile = normalizeProfile(settings.profile)
   const started = Date.now()
+  let lastError = ''
   const route = await pickRoute(ctx, model, settings)
   const facts = pluginFacts(route, memory.length, settings)
   const debug = {
@@ -116,6 +116,7 @@ export async function predict(ctx, { draft, model, history = [], conversation = 
     context: history.length,
     conversation: conversation.length,
     conversationRoles: conversation.map((message) => message.role),
+    conversationSources: conversation.map((message) => message.source ?? null),
     conversationChars: conversation.reduce((total, message) => total + message.text.length, 0),
     // Only when a caller asks: the first characters of what the reader got.
     ...(verbose === true
@@ -135,7 +136,7 @@ export async function predict(ctx, { draft, model, history = [], conversation = 
     try {
       prepared = await ctx.llm.prepareCall({ maxTokens: budget, temperature: settings.temperature, ...route, reasoningEffort: effort })
     } catch (error) {
-      if (isUnsupportedEffort(error)) continue
+      if (!isAbort(error)) continue
       return { prediction: '', ms: Date.now() - started, debug: { ...debug, error: describe(error) } }
     }
 
@@ -144,7 +145,7 @@ export async function predict(ctx, { draft, model, history = [], conversation = 
         prepared,
         draft,
         undefined,
-        { history, profile, conversation, memory, facts, maxPrediction: settings.maxPrediction },
+        { history, facts, conversation, memory, maxPrediction: settings.maxPrediction },
         onDelta,
         { timeoutMs: settings.timeoutMs },
       )
@@ -154,12 +155,12 @@ export async function predict(ctx, { draft, model, history = [], conversation = 
         ? { prediction: '', ms: Date.now() - started, debug: { ...debug, reason: 'nothing to add' } }
         : { prediction, ms: Date.now() - started, debug }
     } catch (error) {
-      if (isUnsupportedEffort(error)) continue
+      if (!isAbort(error)) continue
       return { prediction: '', ms: Date.now() - started, debug: { ...debug, error: describe(error) } }
     }
   }
 
-  return { prediction: '', ms: Date.now() - started, debug: { ...debug, error: 'no usable reasoning-effort level' } }
+  return { prediction: '', ms: Date.now() - started, debug: { ...debug, error: lastError || 'no usable reasoning-effort level' } }
 }
 
 /** Small object the route table talks to; keeps the ctx and the route lookup. */

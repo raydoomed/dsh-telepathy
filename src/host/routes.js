@@ -2,8 +2,15 @@
  * The route table. Every handler answers 200 with JSON: a failed prediction is
  * an empty hint, never an error the composer could stumble over.
  */
-import { LIMITS, ROUTES, clipDraft, normalizeHistory, normalizeModel, normalizeProfile } from '../shared/protocol.js'
+import { LIMITS, ROUTES, cleanPrediction, clipDraft, normalizeHistory, normalizeModel } from '../shared/protocol.js'
 import { readJson, writeJson } from './http.js'
+
+/**
+ * When this copy of the host code started running. A reinstall loads a new
+ * instance, so this stamp changes; it is reported on /status so a page that
+ * needs to tell "same host" from "reloaded host" has something to compare.
+ */
+const HOST_BOOT = String(Date.now())
 
 /**
  * Evaluation hook: only a `debug:true` request may replace the memory lines, so
@@ -43,9 +50,9 @@ export function createRoutes(state) {
           ok: true,
           plugin: state.name,
           version: state.version,
+          hostBoot: HOST_BOOT,
           model: route === undefined ? null : { provider: route.provider, model: route.model },
           pinnedModel: typeof state.config?.model === 'string' ? state.config.model : null,
-          profileLines: normalizeProfile(state.config?.profile).length,
           memoryLines,
           /** What the composer needs to behave like this config: the client reads it once per mount. */
           client: {
@@ -158,13 +165,16 @@ export function createRoutes(state) {
           }
           let pending = ''
           let lastSentAt = 0
+          const maxPrediction = state.config?.maxPredictionChars ?? LIMITS.maxPrediction
           const onDelta = (text) => {
-            pending = text
+            // Clean every partial frame: a half-written tag or a model
+            // explaining itself must never flash in the pill, even briefly.
+            pending = cleanPrediction(text, draft, { maxPrediction })
             const now = Date.now()
             // ~15 frames/s is plenty for a pill; the model is far slower.
             if (now - lastSentAt < 60) return
             lastSentAt = now
-            send('delta', { text })
+            send('delta', { text: pending })
           }
           const result = await state.runner.runStreaming({
             draft,

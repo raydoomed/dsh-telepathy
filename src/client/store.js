@@ -5,7 +5,7 @@
  * the store survives so the debounce timer, the in-flight request and the
  * accepted hint are never duplicated per session.
  */
-import { LIMITS, ROUTES, cleanPrediction, clipDraft } from '../shared/protocol.js'
+import { LIMITS, ROUTES, cleanPrediction, clipDraft, fitToLimit } from '../shared/protocol.js'
 
 const DEBOUNCE_MS = 2000
 /** The settings page never accepts a stop shorter than this. */
@@ -201,7 +201,7 @@ export function createStore(options = {}) {
       emit()
     }
     if (typeof payload?.prediction === 'string') {
-      prediction = payload.prediction.length > maxPrediction ? '' : payload.prediction
+      prediction = fitToLimit(payload.prediction, maxPrediction)
       emit()
     }
     return true
@@ -242,7 +242,7 @@ export function createStore(options = {}) {
     const text = typeof payload?.prediction === 'string' ? payload.prediction : ''
     // The one-shot path honours the same ceiling as the streaming path: the
     // user's configured length, not the protocol default.
-    prediction = text.length > maxPrediction ? '' : text
+    prediction = fitToLimit(text, maxPrediction)
     emit()
   }
 

@@ -5,7 +5,6 @@
  * `test/protocol.test.js`, so it must stay free of Node and DOM globals.
  */
 
-import { ASSISTANT_REQUEST, META_COMMENTARY } from './lexicon.js'
 
 const PREFIX = '/dsh-telepathy'
 
@@ -30,8 +29,6 @@ export const LIMITS = {
   historyMessages: 3,
   /** How much of one earlier message is kept. */
   historyChars: 200,
-  profileLines: 8,
-  profileChars: 120,
 }
 
 /**
@@ -52,45 +49,89 @@ export function clipDraft(value, options = {}) {
   // menu owns Tab we must not predict, or Tab would accept a hint instead.
   if (/\s\/\S*$/.test(text)) return ''
   if (text.trim().length < minDraft) return ''
-  // A line addressed to the assistant ("帮我看看…") is a request to send, not
-  // text to finish: predicting the assistant's answer here would be nonsense.
-  // Only a request that is also complete (or explicitly addresses 你/您) is
-  // being sent to the assistant. Chinese openers ("帮我…") are common inside
-  // sentences the user writes for someone else, so they need the completeness
-  // cue; English request openers are unambiguous.
-  if (!text.includes('/') && text.trim().length >= 6) {
-    const head = text.trimStart()
-    const chineseRequest =
-      ASSISTANT_REQUEST.chineseOpeners.some((opener) => head.startsWith(opener)) &&
-      ASSISTANT_REQUEST.addressedToAssistant.test(text)
-    if (ASSISTANT_REQUEST.englishOpeners.test(head) || chineseRequest) return ''
-  }
-  // A finished sentence is not something to continue: the next thought starts
-  // after it, and guessing that thought is noise, not a completion.
-  if (/[。！？!?…]+\s*$/.test(text)) return ''
   return text.length <= limit ? text : text.slice(-limit)
 }
 
-/** The one user message a continuation is asked to extend. */
+/** The one user message a continuation is asked to extend. The lead is what
+ *  keeps the model on the draft: without it the conversation above (which is
+ *  mostly the assistant talking about itself) reads like the text to finish,
+ *  and the model continues its own last message instead of the user's. */
+export const DRAFT_LEAD =
+  '这个人此刻正在打的这句话：'
+
 export function buildMessages(draft) {
-  return [{ role: 'user', content: [{ type: 'text', text: draft }] }]
+  return [{ role: 'user', content: [{ type: 'text', text: `${DRAFT_LEAD}\n\n${draft}` }] }]
 }
 
 /**
  * Turn whatever came back into one short line that can be painted inline.
  * Returns an empty string when there is nothing worth showing.
  */
-/**
- * Markers a model uses when it decides to answer "nothing to add" in prose
- * instead of with the empty string the instruction asked for. They never
- * appear inside a phrase a person is mid-way through typing.
- */
 
-/** Is this a model explaining itself instead of continuing the draft? */
-function isMetaCommentary(text) {
-  if (typeof text !== 'string') return false
-  const lower = text.toLowerCase()
-  return META_COMMENTARY.some((marker) => lower.includes(marker))
+/**
+ * Fit a prediction into the character budget.
+ *
+ * Guessing intent runs longer than completing a sentence, so a long answer is
+ * cut at the last natural boundary instead of thrown away: dropping it would
+ * look exactly like "the feature is broken" to the person typing.
+ */
+/** Clause ends: a cut lands after one of these, never inside the next clause. */
+const PRIMARY_BREAKS = '。！？；!?;'
+const SECONDARY_BREAKS = '，、：,'
+const TRAILING_CLOSERS = '」』”’）)】》'
+
+/**
+ * Cut `text` down to `max` characters without splitting a word or a clause.
+ *
+ * One rule for every clip in the plugin: look back from the limit for a clause
+ * end (a full stop first, then a comma), land right after it with any closing
+ * quote or bracket, and only fall back to a hard cut when the window holds no
+ * punctuation at all. `head` keeps the opening, `middle` keeps the opening and
+ * the ending. The result never runs past `max + 1` (the ellipsis).
+ */
+export function clipAtBoundary(text, max, mode = 'head') {
+  if (typeof text !== 'string' || text.length <= max) return text
+  const floor = Math.floor(max * 0.6)
+  const cutAfter = (limit, from) => {
+    for (const breaks of [PRIMARY_BREAKS, SECONDARY_BREAKS]) {
+      for (let i = Math.min(limit, text.length) - 1; i >= from; i -= 1) {
+        const ch = text[i]
+        const isBreak = breaks.includes(ch) || (ch === '.' && (i + 1 >= text.length || /\s/.test(text[i + 1])))
+        if (!isBreak) continue
+        let end = i + 1
+        while (end < text.length && TRAILING_CLOSERS.includes(text[end])) end += 1
+        return end
+      }
+    }
+    return Math.min(limit, text.length)
+  }
+  if (mode === 'head') {
+    const end = cutAfter(max, floor)
+    return `${text.slice(0, end).trimEnd()}…`.slice(0, max + 1)
+  }
+  const tailWant = Math.floor(max * 0.6)
+  const headEnd = cutAfter(max - tailWant - 1, Math.floor((max - tailWant - 1) * 0.6))
+  // The tail starts on a fresh line or clause, never in the middle of a word.
+  let tailStart = text.length - tailWant
+  for (const breaks of [`\n${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
+    let found = -1
+    for (let i = tailStart; i < text.length; i += 1) {
+      if (breaks.includes(text[i])) {
+        found = i + 1
+        break
+      }
+    }
+    if (found > 0) {
+      tailStart = found
+      break
+    }
+  }
+  return `${text.slice(0, headEnd).trimEnd()}…${text.slice(tailStart).trimStart()}`.slice(0, max + 1)
+}
+
+export function fitToLimit(text, limit) {
+  if (typeof text !== 'string' || text.length <= limit) return text
+  return clipAtBoundary(text, limit, 'head').replace(/[，、：,;；]+…$/, '…')
 }
 
 /** Providers occasionally split a code point across chunks; drop the shards. */
@@ -101,27 +142,61 @@ function withoutBrokenSurrogates(text) {
     .replace(/\uFFFD/g, '')
 }
 
+/**
+ * Cleaning here is structural only: shape decides what may be painted. Content
+ * is the model's call, so nothing in this file matches a word, a topic or a
+ * vocabulary list.
+ */
+
+/** Delimiter pairs: a whole line wrapped in one is a note, not a continuation. */
+const DELIMITER_PAIRS = { '（': '）', '(': ')', '【': '】', '[': ']', '「': '」', '『': '』' }
+
+/** A line that opens and closes with the same delimiter pair wraps a note. */
+function isBracketAside(text) {
+  if (text.length < 2) return false
+  return DELIMITER_PAIRS[text[0]] === text[text.length - 1]
+}
+
+/** Punctuation that ends a sentence: a guess is one sentence, never a paragraph. */
+const SENTENCE_END = /[。！？!?]/
+
+/** Drop anything after the first sentence end, keeping the terminator out. */
+function oneSentence(text) {
+  const match = SENTENCE_END.exec(text)
+  if (match === null) return text
+  const at = match.index
+  const after = text.slice(at + 1).replace(/[。！？!?\s]+/g, '')
+  if (after === '') return text
+  return text.slice(0, at).trim()
+}
+
 export function cleanPrediction(raw, draft, options = {}) {
   const limit = typeof options === 'number' ? options : options.maxPrediction ?? LIMITS.maxPrediction
   if (typeof raw !== 'string') return ''
-  const line = withoutBrokenSurrogates(raw)
-    .replace(/\s+/g, ' ')
-    .trim()
+  const body = withoutBrokenSurrogates(raw).replace(/\s+/g, ' ').trim()
+  const line = body
     .replace(/^["'“”‘’`「」『』]+|["'“”‘’`「」『』]+$/g, '')
     .trim()
   if (line === '') return ''
-  // "Nothing to add" sometimes comes back as an explanation; that is not text.
-  if (isMetaCommentary(line)) return ''
-  // A continuation never restarts text the composer already holds.
+  // Structure decides what may be painted; no vocabulary is consulted.
+  if (isBracketAside(line)) return ''
   const typed = typeof draft === 'string' ? draft : ''
+  // A continuation never restarts text the composer already holds.
   if (typed.endsWith(line)) return ''
   for (let overlap = Math.min(line.length, typed.length); overlap > 0; overlap -= 1) {
     if (typed.endsWith(line.slice(0, overlap))) {
       const rest = line.slice(overlap)
-      return rest.length > limit || rest === '' ? '' : rest
+      if (rest === '') return ''
+      return finish(rest, typed, limit)
     }
   }
-  return line.length > limit ? '' : line
+  return finish(line, typed, limit)
+}
+
+function finish(text, typed, limit) {
+  const single = oneSentence(text)
+  if (single === '') return ''
+  return fitToLimit(single, limit)
 }
 
 /**
@@ -143,16 +218,6 @@ export function normalizeModel(value) {
  * The browser sends the sentences it saw the user finish recently; nothing
  * about this leaves the local process unless a prediction is requested.
  */
-/**
- * The user's standing notes about themselves, turned into prompt lines.
- *
- * A fresh DSH has no memory plugin, so the plugin cannot read a profile from
- * anywhere: these lines are configured by the user and stand in for one.
- */
-export function normalizeProfile(value, { max = LIMITS.profileLines, chars = LIMITS.profileChars } = {}) {
-  return normalizeHistory(value, { max, chars })
-}
-
 export function normalizeHistory(value, { max = LIMITS.historyMessages, chars = LIMITS.historyChars } = {}) {
   if (!Array.isArray(value)) return []
   const kept = []

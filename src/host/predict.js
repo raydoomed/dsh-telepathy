@@ -12,22 +12,10 @@ import { LIMITS, buildMessages } from '../shared/protocol.js'
 export { buildMessages }
 
 const PROMPT_LINES = [
-  "You are the assistant the user already talks to in this host: same voice, same memory, no separate persona.",
-  "The user is halfway through typing their next message. Your job is to guess what they are about to say — the thought they are reaching for — and write the rest of it, so the whole line reads as their own sentence.",
-  "Predict the content they mean, not just the rhythm of their typing: use what is known about them and what this conversation is about to work out the intent behind the half-sentence.",
-  "Read the draft as half of a thought. Decide where they are going with it, then write what they would actually type next to get there — a new point, a question, a decision, whatever the thread calls for. Do not echo, restate, paraphrase or extend the draft's own wording; if the continuation could be guessed by copying their last words, it is wrong.",
-  "You are not the recipient of the draft and you are not being asked for help. Never answer, reply, explain, comment, greet, or speak in the assistant's voice. Never mention the draft or yourself.",
-  "Write only the characters that come next in their sentence, in their language, tone and level of formality.",
-  "Output ONLY the characters to insert after the draft: no quotes, no markdown, no repetition of the draft, no lead-in.",
-  "Length: as long as the thought needs, up to __MAX_PREDICTION__ characters — a short fragment when the sentence is nearly done, the whole remaining thought when it is not. Never stop mid-word.",
-  "If the draft already stands on its own, is a complete question or request, or ends with 。.!?！？, output nothing at all.",
-  "Examples (synthetic):",
-  'draft "下周三之前把报告" -> "改完，先发你过目"',
-  'draft "这次的版本比上次" -> "稳很多，可以按这个发了"',
-  'draft "帮我把会议纪要整理一下" -> "" (already a complete request: stay silent)',
-  'draft "I need to fix the" -> "login flow before Friday"',
-  'draft "明天的会议改到" -> "下午三点，地点不变"',
-  'draft "这台服务器最近" -> "老在半夜重启，先看看日志吧" (guessing where they are going, not echoing their words)',
+  '你了解这个人：他的记忆、他手头的事、你们这段对话。',
+  '他在输入框里有一句话，还没说完。',
+  '判断他真正想表达什么，把那个意思写成这句话后面的文字：他要说的事、要提的需要、要做的决定，不是你的回答、解释或评论。',
+  '只写缺的那部分文字，不复述他已经写过的，不加引号、不解释。这句话已经完整，就什么都不输出。',
 ]
 
 /** The rules above with the configured length limit baked in. */
@@ -37,54 +25,43 @@ function renderPrompt(maxPrediction) {
 
 export const SYSTEM_PROMPT = renderPrompt(LIMITS.maxPrediction)
 
-export const CONTEXT_PROMPT_LEAD =
-  'Earlier messages the user typed on this page, oldest first. They show what this person is getting at; do not repeat them:'
+export const CONTEXT_PROMPT_LEAD = '这段对话（你只用来理解他在回应什么，不要接着你自己那句往下写）：'
 
-export const PROFILE_PROMPT_LEAD =
-  'What the user has said about themselves — use it to understand what they mean, never mention it:'
+const MEMORY_PROMPT_LEAD = '你对这个人的了解：'
 
-const FACTS_PROMPT_LEAD =
-  'Facts about this feature itself, straight from its code. When the user is typing a question about these, finish the question in their own voice, or start with the short fact — never answer as an assistant, never explain that you are one:'
+/** The feature's own numbers, so a question about the plugin has an answer. */
+const FACTS_PROMPT_LEAD = '这个插件自己的参数：'
 
-const MEMORY_PROMPT_LEAD =
-  'What the assistant already knows about this user and their work from long-term memory. Use it to understand what they mean, never mention it, never quote it:'
+export const PROFILE_PROMPT_LEAD = MEMORY_PROMPT_LEAD
 
-const CONVERSATION_PROMPT_LEAD =
-  'The conversation this session has had so far, oldest first. The draft is the user’s next message in it: stay on its subject and match its tone:'
 
-/** The user's standing self-description lines, normalised for the prompt. */
-function profileLines(profile) {
-  return Array.isArray(profile) ? profile.filter((line) => typeof line === 'string' && line.trim() !== '') : []
-}
-
-/** Prompt for this attempt: the rules, plus what we already know. */
-export function buildSystemPrompt({ history = [], profile = [], conversation = [], memory = [], facts = [], maxPrediction = LIMITS.maxPrediction } = {}) {
+/** Prompt for this attempt: who they are, what they said before, and the line. */
+export function buildSystemPrompt({ history = [], facts = [], conversation = [], memory = [], maxPrediction = LIMITS.maxPrediction } = {}) {
   const recent = Array.isArray(history) ? history.filter((line) => typeof line === 'string' && line.trim() !== '') : []
-  const about = profileLines(profile)
+  const aboutPlugin = Array.isArray(facts) ? facts.filter((line) => typeof line === 'string' && line.trim() !== '') : []
+  // The dialogue line, both sides, in order: their turns and the assistant's.
+  // A greeting is a reply to something said a minute ago; without the assistant
+  // side the guess reads as a continuation of yesterday's work.
   const turns = Array.isArray(conversation)
-    ? conversation.filter((turn) => turn && typeof turn.text === 'string' && turn.text.trim() !== '')
+    ? conversation.filter((turn) => turn && typeof turn.text === 'string' && turn.text.trim() !== '' && (turn.role === undefined || turn.role === 'user' || turn.role === 'assistant'))
     : []
   const known = Array.isArray(memory) ? memory.filter((line) => typeof line === 'string' && line.trim() !== '') : []
-  const knownFacts = Array.isArray(facts) ? facts.filter((line) => typeof line === 'string' && line.trim() !== '') : []
   const sections = [renderPrompt(maxPrediction)]
-  if (knownFacts.length > 0) {
-    sections.push(`${FACTS_PROMPT_LEAD}\n${knownFacts.map((line) => `- ${line.trim()}`).join('\n')}`)
+  if (aboutPlugin.length > 0) {
+    sections.push(`${FACTS_PROMPT_LEAD}\n${aboutPlugin.map((line) => `- ${line.trim()}`).join('\n')}`)
   }
   if (known.length > 0) {
     sections.push(`${MEMORY_PROMPT_LEAD}\n${known.map((line) => `- ${line.trim()}`).join('\n')}`)
   }
-  if (about.length > 0) {
-    sections.push(`${PROFILE_PROMPT_LEAD}\n${about.map((line) => `- ${line.trim()}`).join('\n')}`)
-  }
-  if (turns.length > 0) {
-    const lines = turns
-      .map((turn) => `${turn.role === 'assistant' ? 'assistant' : 'user'}: ${turn.text.trim()}`)
-      .join('\n')
-    sections.push(`${CONVERSATION_PROMPT_LEAD}\n${lines}`)
-  }
-  if (recent.length > 0) {
-    const lines = recent.map((line, index) => `${index + 1}. ${line.trim()}`).join('\n')
-    sections.push(`${CONTEXT_PROMPT_LEAD}\n${lines}`)
+  // One voice only: the host's transcript already holds what they said. The
+  // browser's short history is the fallback for when that read came back empty,
+  // never a second copy of the same sentences.
+  // Numbered by real order, speaker named on every line: the model should see
+  // who said what and which turn, never a vague "your last turn".
+  const fromTurns = turns.map((turn, index) => `${index + 1}. ${turn.role === 'assistant' ? '助手' : '用户'}：${turn.text.trim()}`)
+  const said = fromTurns.length > 0 ? fromTurns : recent.map((line, index) => `${index + 1}. 用户：${line.trim()}`)
+  if (said.length > 0) {
+    sections.push(`${CONTEXT_PROMPT_LEAD}\n${said.join('\n')}`)
   }
   return sections.join('\n\n')
 }

@@ -1,95 +1,12 @@
 /**
- * Word lists for the draft rules. Data only: the parsing lives in
- * `protocol.js`, the vocabulary lives here, so a rule and its vocabulary are
- * never edited in two places.
- */
-
+ * Memory layout: how many lines each kind of memory may take. Data only — the
+ * reader in `context.js` does the selecting.
+ *
 /**
- * A draft addressed to the assistant ("帮我看看…", "please…") is a request to
- * send, not text to finish — predicting the assistant's answer would be
- * nonsense. English openers are unambiguous; Chinese openers are common inside
- * sentences written for someone else, so they only count when the draft also
- * addresses 你/您 or ends as a question.
- */
-export const ASSISTANT_REQUEST = {
-  englishOpeners: /^(please|can you|could you)\b/i,
-  chineseOpeners: [
-    '帮我',
-    '帮忙',
-    '请',
-    '麻烦',
-    '能否',
-    '能不能',
-    '可以帮我',
-    '给我',
-    '你能',
-    '您能',
-    '你能不能',
-  ],
-  /** Cue that a Chinese opener is aimed at the assistant. */
-  addressedToAssistant: /[你您]|吗\s*$|[？?]\s*$/,
-}
-
-/**
- * Phrases a model uses when it talks about the task instead of finishing the
- * draft ("不需要补全", "nothing to add"). A continuation containing one is an
- * explanation, not a continuation.
- */
-export const META_COMMENTARY = [
-  '不需要补全',
-  '不需要补充',
-  '完整的句子',
-  '已经完整',
-  '返回空',
-  '空字符串',
-  'empty string',
-  'nothing to add',
-  'no completion',
-  'reply with',
-  'do not need',
-  'does not need',
-  '完整的请求',
-  '应输出空',
-  '输出空字符串',
-  '按规则',
-  '这个draft',
-  'draft 是',
-]
-
-/**
- * Scaffolding the harness injects into what looks like a user turn. A
- * continuation trained on reminders instead of on the person's own words
- * learns nothing about the person, so the reader strips these first.
- */
-export const HARNESS_INJECTION = {
-  tags: [
-    'system-reminder',
-    'relevant-memories',
-    'goal_round',
-    'available_skills',
-    'scene-navigation',
-    'memory-tools-guide',
-    'user-persona',
-    'aegis_dsh_routing_bootstrap',
-  ],
-  lines: [
-    /^Time sampled while[^\n]*/gm,
-    /^Browser time zone for this request:[^\n]*/gm,
-    /^Current local time:?[^\n]*/gm,
-    /^当前本地时间：[^\n]*/gm,
-    /^距本会话上一条消息已过去[^\n]*/gm,
-    /^Elapsed since[^\n]*/gm,
-    /^Current DSH file policy:[^\n]*/gm,
-    /^Current working directory:[^\n]*/gm,
-    /^Approval prompts are disabled[^\n]*/gm,
-    /^You are the root agent[^\n]*/gm,
-  ],
-}
-
-/**
- * How the memory lines are shared out. Without a floor per type, one loud type
- * (usually `instruction`, whose scores sit in the 90s) takes every slot and the
- * model never learns who it is talking to.
+ * Twelve seats, one bucket per kind of work a person brings to a composer.
+ * Without a floor per type, one loud type (usually `instruction`, whose scores
+ * sit in the 90s) takes every slot and the model never learns who it is
+ * talking to. A bucket with no candidates gives its seats back to priority.
  */
 /**
  * Twelve seats, one bucket per kind of work a person brings to a composer:

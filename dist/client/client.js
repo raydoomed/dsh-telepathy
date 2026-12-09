@@ -1,67 +1,4 @@
 (() => {
-  // src/shared/lexicon.js
-  var ASSISTANT_REQUEST = {
-    englishOpeners: /^(please|can you|could you)\b/i,
-    chineseOpeners: [
-      "\u5E2E\u6211",
-      "\u5E2E\u5FD9",
-      "\u8BF7",
-      "\u9EBB\u70E6",
-      "\u80FD\u5426",
-      "\u80FD\u4E0D\u80FD",
-      "\u53EF\u4EE5\u5E2E\u6211",
-      "\u7ED9\u6211",
-      "\u4F60\u80FD",
-      "\u60A8\u80FD",
-      "\u4F60\u80FD\u4E0D\u80FD"
-    ],
-    /** Cue that a Chinese opener is aimed at the assistant. */
-    addressedToAssistant: /[你您]|吗\s*$|[？?]\s*$/
-  };
-  var META_COMMENTARY = [
-    "\u4E0D\u9700\u8981\u8865\u5168",
-    "\u4E0D\u9700\u8981\u8865\u5145",
-    "\u5B8C\u6574\u7684\u53E5\u5B50",
-    "\u5DF2\u7ECF\u5B8C\u6574",
-    "\u8FD4\u56DE\u7A7A",
-    "\u7A7A\u5B57\u7B26\u4E32",
-    "empty string",
-    "nothing to add",
-    "no completion",
-    "reply with",
-    "do not need",
-    "does not need",
-    "\u5B8C\u6574\u7684\u8BF7\u6C42",
-    "\u5E94\u8F93\u51FA\u7A7A",
-    "\u8F93\u51FA\u7A7A\u5B57\u7B26\u4E32",
-    "\u6309\u89C4\u5219",
-    "\u8FD9\u4E2Adraft",
-    "draft \u662F"
-  ];
-  var MEMORY_QUOTA = [
-    { type: "persona", lines: 1 },
-    // identity: name, role, relationship
-    { type: "user_communication", lines: 1 },
-    // how they want to be answered
-    { type: "user_behavior", lines: 1 },
-    // habits and decision style
-    { type: "user_hobby", lines: 1 },
-    // taste: writing, images, music, video
-    { type: "instruction", lines: 2 },
-    // standing rules and boundaries
-    { type: "work_fact", lines: 2 },
-    // project, stack, environment facts
-    { type: "work_method", lines: 1 },
-    // how this person gets work done
-    { type: "work_artifact", lines: 1 },
-    // documents, decks, files, formats
-    { type: "tool_experience", lines: 1 },
-    // the tools they actually reach for
-    { type: "episodic", lines: 1 }
-    // what happened, and when
-  ];
-  var DEFAULT_QUOTA = MEMORY_QUOTA.map((slot) => `${slot.type}${slot.lines}`).join(",");
-
   // src/shared/protocol.js
   var PREFIX = "/dsh-telepathy";
   var ROUTES = {
@@ -83,9 +20,7 @@
     /** How many earlier messages steer the continuation. */
     historyMessages: 3,
     /** How much of one earlier message is kept. */
-    historyChars: 200,
-    profileLines: 8,
-    profileChars: 120
+    historyChars: 200
   };
   function clipDraft(value, options = {}) {
     const resolved = typeof options === "number" ? { maxDraft: options } : options;
@@ -97,37 +32,93 @@
     if (text.trimStart().startsWith("/")) return "";
     if (/\s\/\S*$/.test(text)) return "";
     if (text.trim().length < minDraft) return "";
-    if (!text.includes("/") && text.trim().length >= 6) {
-      const head = text.trimStart();
-      const chineseRequest = ASSISTANT_REQUEST.chineseOpeners.some((opener) => head.startsWith(opener)) && ASSISTANT_REQUEST.addressedToAssistant.test(text);
-      if (ASSISTANT_REQUEST.englishOpeners.test(head) || chineseRequest) return "";
-    }
-    if (/[。！？!?…]+\s*$/.test(text)) return "";
     return text.length <= limit ? text : text.slice(-limit);
   }
-  function isMetaCommentary(text) {
-    if (typeof text !== "string") return false;
-    const lower = text.toLowerCase();
-    return META_COMMENTARY.some((marker) => lower.includes(marker));
+  var PRIMARY_BREAKS = "\u3002\uFF01\uFF1F\uFF1B!?;";
+  var SECONDARY_BREAKS = "\uFF0C\u3001\uFF1A,";
+  var TRAILING_CLOSERS = "\u300D\u300F\u201D\u2019\uFF09)\u3011\u300B";
+  function clipAtBoundary(text, max, mode = "head") {
+    if (typeof text !== "string" || text.length <= max) return text;
+    const floor = Math.floor(max * 0.6);
+    const cutAfter = (limit, from) => {
+      for (const breaks of [PRIMARY_BREAKS, SECONDARY_BREAKS]) {
+        for (let i = Math.min(limit, text.length) - 1; i >= from; i -= 1) {
+          const ch = text[i];
+          const isBreak = breaks.includes(ch) || ch === "." && (i + 1 >= text.length || /\s/.test(text[i + 1]));
+          if (!isBreak) continue;
+          let end = i + 1;
+          while (end < text.length && TRAILING_CLOSERS.includes(text[end])) end += 1;
+          return end;
+        }
+      }
+      return Math.min(limit, text.length);
+    };
+    if (mode === "head") {
+      const end = cutAfter(max, floor);
+      return `${text.slice(0, end).trimEnd()}\u2026`.slice(0, max + 1);
+    }
+    const tailWant = Math.floor(max * 0.6);
+    const headEnd = cutAfter(max - tailWant - 1, Math.floor((max - tailWant - 1) * 0.6));
+    let tailStart = text.length - tailWant;
+    for (const breaks of [`
+${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
+      let found = -1;
+      for (let i = tailStart; i < text.length; i += 1) {
+        if (breaks.includes(text[i])) {
+          found = i + 1;
+          break;
+        }
+      }
+      if (found > 0) {
+        tailStart = found;
+        break;
+      }
+    }
+    return `${text.slice(0, headEnd).trimEnd()}\u2026${text.slice(tailStart).trimStart()}`.slice(0, max + 1);
+  }
+  function fitToLimit(text, limit) {
+    if (typeof text !== "string" || text.length <= limit) return text;
+    return clipAtBoundary(text, limit, "head").replace(/[，、：,;；]+…$/, "\u2026");
   }
   function withoutBrokenSurrogates(text) {
     return text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, "").replace(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "").replace(/\uFFFD/g, "");
   }
+  var DELIMITER_PAIRS = { "\uFF08": "\uFF09", "(": ")", "\u3010": "\u3011", "[": "]", "\u300C": "\u300D", "\u300E": "\u300F" };
+  function isBracketAside(text) {
+    if (text.length < 2) return false;
+    return DELIMITER_PAIRS[text[0]] === text[text.length - 1];
+  }
+  var SENTENCE_END = /[。！？!?]/;
+  function oneSentence(text) {
+    const match = SENTENCE_END.exec(text);
+    if (match === null) return text;
+    const at = match.index;
+    const after = text.slice(at + 1).replace(/[。！？!?\s]+/g, "");
+    if (after === "") return text;
+    return text.slice(0, at).trim();
+  }
   function cleanPrediction(raw, draft, options = {}) {
     const limit = typeof options === "number" ? options : options.maxPrediction ?? LIMITS.maxPrediction;
     if (typeof raw !== "string") return "";
-    const line = withoutBrokenSurrogates(raw).replace(/\s+/g, " ").trim().replace(/^["'“”‘’`「」『』]+|["'“”‘’`「」『』]+$/g, "").trim();
+    const body = withoutBrokenSurrogates(raw).replace(/\s+/g, " ").trim();
+    const line = body.replace(/^["'“”‘’`「」『』]+|["'“”‘’`「」『』]+$/g, "").trim();
     if (line === "") return "";
-    if (isMetaCommentary(line)) return "";
+    if (isBracketAside(line)) return "";
     const typed = typeof draft === "string" ? draft : "";
     if (typed.endsWith(line)) return "";
     for (let overlap = Math.min(line.length, typed.length); overlap > 0; overlap -= 1) {
       if (typed.endsWith(line.slice(0, overlap))) {
         const rest = line.slice(overlap);
-        return rest.length > limit || rest === "" ? "" : rest;
+        if (rest === "") return "";
+        return finish(rest, typed, limit);
       }
     }
-    return line.length > limit ? "" : line;
+    return finish(line, typed, limit);
+  }
+  function finish(text, typed, limit) {
+    const single = oneSentence(text);
+    if (single === "") return "";
+    return fitToLimit(single, limit);
   }
 
   // src/client/store.js
@@ -275,7 +266,7 @@
         emit();
       }
       if (typeof payload?.prediction === "string") {
-        prediction = payload.prediction.length > maxPrediction ? "" : payload.prediction;
+        prediction = fitToLimit(payload.prediction, maxPrediction);
         emit();
       }
       return true;
@@ -313,7 +304,7 @@
       const payload = await response.json();
       if (controller !== current) return;
       const text = typeof payload?.prediction === "string" ? payload.prediction : "";
-      prediction = text.length > maxPrediction ? "" : text;
+      prediction = fitToLimit(text, maxPrediction);
       emit();
     }
     return {
@@ -553,6 +544,18 @@
 }
 .dsh-tp-breathe { animation: dsh-tp-breathe 2.8s cubic-bezier(.45,0,.55,1) infinite; }
 @keyframes dsh-tp-sweep { from { background-position: 130% 0; } to { background-position: -30% 0; } }
+/* The label flows warm\u2192cool and back: the gradient is three labels wide, so a
+   2.8s pass carries every colour across the two words exactly once. */
+@keyframes dsh-tp-flow { from { background-position: 150% 0; } to { background-position: 0 0; } }
+.dsh-tp-tag {
+  background-image: linear-gradient(90deg, #f472b6, #a78bfa, #22d3ee, #fbbf24, #f472b6);
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: dsh-tp-flow 2.8s linear infinite;
+}
 .dsh-tp-sweep {
   position: absolute; inset: -1px; border-radius: 11px; pointer-events: none;
   padding: 1px;
@@ -657,9 +660,36 @@
       overflow: "hidden",
       textOverflow: "ellipsis",
       whiteSpace: "nowrap",
-      lineHeight: 1,
+      /* Same line box as the label (the pill is 30px): a 1-unit line-height
+         centres an 11.5px line's box, but CJK ink inside that box sits about
+         1.4px above its centre, so the text reads high. Give the box the pill's
+         height and nudge the ink back down a pixel (measured in the live GUI). */
+      lineHeight: "30px",
+      position: "relative",
+      top: 1,
       textAlign: "left",
       color: "inherit"
+    };
+    const labelStyle = {
+      flexShrink: 0,
+      whiteSpace: "nowrap",
+      fontSize: 10.5,
+      letterSpacing: ".4px",
+      fontWeight: 600,
+      /* The pill is 30px tall: give the label the same line box so both runs sit
+         on one line, then push its ink one pixel further down than the
+         prediction's own nudge. At 10.5px the label's glyphs land about a pixel
+         higher on the shared baseline than 11.5px text does, and without this the
+         two read as two separate lines (measured in the live GUI at 6x: bottoms
+         1.17px apart, tops only 0.17px apart). */
+      lineHeight: "30px",
+      position: "relative",
+      top: 2
+    };
+    const chipLabelStyle = {
+      lineHeight: "24px",
+      position: "relative",
+      top: 1
     };
     const keyStyle = {
       flexShrink: 0,
@@ -805,7 +835,7 @@
             boxShadow: asking ? "0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent)" : "none"
           }
         }),
-        h("span", {}, chipLabel)
+        h("span", { style: chipLabelStyle }, chipLabel)
       );
       const rowVisible = phase === "plain";
       return h(
@@ -827,14 +857,15 @@
                 transform: visible ? "translateY(0)" : "translateY(2px)",
                 "--dsh-tp-ink": "color-mix(in srgb, var(--dsw-alias-label-primary) 42%, transparent)"
               },
-              title: "\u6309 Tab \u63A5\u53D7\u8FD9\u6BB5\u7EED\u5199\uFF0CEsc \u5FFD\u7565",
-              "aria-label": `\u7EED\u5199\uFF1A${prediction}\u3002\u6309 Tab \u63A5\u53D7\uFF0CEsc \u5FFD\u7565`,
+              title: "\u52A9\u624B\u731C\u4F60\u63A5\u4E0B\u6765\u4F1A\u8FD9\u4E48\u8BF4\uFF0C\u6309 Tab \u63D2\u5165\u8F93\u5165\u6846\uFF0CEsc \u5FFD\u7565",
+              "aria-label": `\u731C\u4F60\u8981\u8BF4\uFF1A${prediction}\u3002\u6309 Tab \u63D2\u5165\u8F93\u5165\u6846\uFF0CEsc \u5FFD\u7565`,
               "data-dsh-telepathy": "hint",
               onMouseDown: (event) => event.preventDefault(),
               onClick: () => store.accept()
             },
             h("i", { className: "dsh-tp-sweep-soft", "aria-hidden": "true" }),
             h("i", { className: "dsh-tp-sweep", "aria-hidden": "true" }),
+            h("span", { className: "dsh-tp-tag", style: labelStyle, "aria-hidden": "true" }, "\u731C\u4F60\u8981\u8BF4"),
             h("span", { style: textStyle, title: prediction }, prediction),
             h("span", { className: "dsh-tp-key", style: keyStyle, "aria-hidden": "true" }, "Tab")
           )

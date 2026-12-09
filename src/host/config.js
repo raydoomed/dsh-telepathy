@@ -44,7 +44,7 @@ export const DEFAULT_CONFIG = {
   /** 0 means: derive it from maxPredictionChars, so nobody has to convert tokens by hand. */
   maxTokens: 0,
   /** Sampling temperature for the continuation. */
-  temperature: 0.2,
+  temperature: 0.7,
   /** Debounce before the client asks the host, in milliseconds. */
   debounceMs: 2000,
 }
@@ -68,7 +68,7 @@ export const Config = z.object({
   maxDraftChars: z.number().default(DEFAULT_CONFIG.maxDraftChars).description('草稿超过此长度只取尾部').volatile(),
   maxPredictionChars: z.number().default(DEFAULT_CONFIG.maxPredictionChars).description('续写最多字数').volatile(),
   historyMessages: z.number().default(DEFAULT_CONFIG.historyMessages).description('本页最近说完的句子条数').volatile(),
-  historyChars: z.number().default(DEFAULT_CONFIG.historyChars).description('单句语气保留的字数').volatile(),
+  historyChars: z.number().default(DEFAULT_CONFIG.historyChars).description('单句参考保留的字数').volatile(),
   callTimeoutMs: z.number().default(DEFAULT_CONFIG.callTimeoutMs).description('单次预测超时毫秒数').volatile(),
   maxTokens: z.number().default(DEFAULT_CONFIG.maxTokens).description('模型单次生成的 token 上限；0 = 按续写字数自动估算').volatile(),
   temperature: z.number().default(DEFAULT_CONFIG.temperature).description('采样温度').volatile(),

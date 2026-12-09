@@ -146,6 +146,18 @@ const SWEEP_CSS = `
 }
 .dsh-tp-breathe { animation: dsh-tp-breathe 2.8s cubic-bezier(.45,0,.55,1) infinite; }
 @keyframes dsh-tp-sweep { from { background-position: 130% 0; } to { background-position: -30% 0; } }
+/* The label flows warm→cool and back: the gradient is three labels wide, so a
+   2.8s pass carries every colour across the two words exactly once. */
+@keyframes dsh-tp-flow { from { background-position: 150% 0; } to { background-position: 0 0; } }
+.dsh-tp-tag {
+  background-image: linear-gradient(90deg, #f472b6, #a78bfa, #22d3ee, #fbbf24, #f472b6);
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: dsh-tp-flow 2.8s linear infinite;
+}
 .dsh-tp-sweep {
   position: absolute; inset: -1px; border-radius: 11px; pointer-events: none;
   padding: 1px;
@@ -259,9 +271,43 @@ export function createHint(React, store, resolveSessionId) {
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
-    lineHeight: 1,
+    /* Same line box as the label (the pill is 30px): a 1-unit line-height
+       centres an 11.5px line's box, but CJK ink inside that box sits about
+       1.4px above its centre, so the text reads high. Give the box the pill's
+       height and nudge the ink back down a pixel (measured in the live GUI). */
+    lineHeight: '30px',
+    position: 'relative',
+    top: 1,
     textAlign: 'left',
     color: 'inherit',
+  }
+
+  /* The label says whose guess this is: the pill is the assistant's reading of
+     the sentence, not more of the user's own typing. Small and bold, painted by
+     a slow colour flow (`.dsh-tp-tag`) so it reads as "someone is guessing for
+     you" without pulling the eye off the prediction itself. */
+  const labelStyle = {
+    flexShrink: 0,
+    whiteSpace: 'nowrap',
+    fontSize: 10.5,
+    letterSpacing: '.4px',
+    fontWeight: 600,
+    /* The pill is 30px tall: give the label the same line box so both runs sit
+       on one line, then push its ink one pixel further down than the
+       prediction's own nudge. At 10.5px the label's glyphs land about a pixel
+       higher on the shared baseline than 11.5px text does, and without this the
+       two read as two separate lines (measured in the live GUI at 6x: bottoms
+       1.17px apart, tops only 0.17px apart). */
+    lineHeight: '30px',
+    position: 'relative',
+    top: 2,
+  }
+
+  /* Same centring for the status chip, whose label has no tag styling. */
+  const chipLabelStyle = {
+    lineHeight: '24px',
+    position: 'relative',
+    top: 1,
   }
 
   const keyStyle = {
@@ -462,7 +508,7 @@ export function createHint(React, store, resolveSessionId) {
           boxShadow: asking ? '0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent)' : 'none',
         },
       }),
-      h('span', {}, chipLabel),
+      h('span', { style: chipLabelStyle }, chipLabel),
     )
 
     // While the composer is submitting, the theme may animate the card into
@@ -491,14 +537,15 @@ export function createHint(React, store, resolveSessionId) {
                   transform: visible ? 'translateY(0)' : 'translateY(2px)',
                   '--dsh-tp-ink': 'color-mix(in srgb, var(--dsw-alias-label-primary) 42%, transparent)',
                 },
-                title: '按 Tab 接受这段续写，Esc 忽略',
-                'aria-label': `续写：${prediction}。按 Tab 接受，Esc 忽略`,
+                title: '助手猜你接下来会这么说，按 Tab 插入输入框，Esc 忽略',
+                'aria-label': `猜你要说：${prediction}。按 Tab 插入输入框，Esc 忽略`,
                 'data-dsh-telepathy': 'hint',
                 onMouseDown: (event) => event.preventDefault(),
                 onClick: () => store.accept(),
               },
               h('i', { className: 'dsh-tp-sweep-soft', 'aria-hidden': 'true' }),
               h('i', { className: 'dsh-tp-sweep', 'aria-hidden': 'true' }),
+              h('span', { className: 'dsh-tp-tag', style: labelStyle, 'aria-hidden': 'true' }, '猜你要说'),
               h('span', { style: textStyle, title: prediction }, prediction),
               h('span', { className: 'dsh-tp-key', style: keyStyle, 'aria-hidden': 'true' }, 'Tab'),
             ),

@@ -2,68 +2,6 @@
 import z from "@deepseek-ai/schemastery";
 
 // src/shared/lexicon.js
-var ASSISTANT_REQUEST = {
-  englishOpeners: /^(please|can you|could you)\b/i,
-  chineseOpeners: [
-    "\u5E2E\u6211",
-    "\u5E2E\u5FD9",
-    "\u8BF7",
-    "\u9EBB\u70E6",
-    "\u80FD\u5426",
-    "\u80FD\u4E0D\u80FD",
-    "\u53EF\u4EE5\u5E2E\u6211",
-    "\u7ED9\u6211",
-    "\u4F60\u80FD",
-    "\u60A8\u80FD",
-    "\u4F60\u80FD\u4E0D\u80FD"
-  ],
-  /** Cue that a Chinese opener is aimed at the assistant. */
-  addressedToAssistant: /[你您]|吗\s*$|[？?]\s*$/
-};
-var META_COMMENTARY = [
-  "\u4E0D\u9700\u8981\u8865\u5168",
-  "\u4E0D\u9700\u8981\u8865\u5145",
-  "\u5B8C\u6574\u7684\u53E5\u5B50",
-  "\u5DF2\u7ECF\u5B8C\u6574",
-  "\u8FD4\u56DE\u7A7A",
-  "\u7A7A\u5B57\u7B26\u4E32",
-  "empty string",
-  "nothing to add",
-  "no completion",
-  "reply with",
-  "do not need",
-  "does not need",
-  "\u5B8C\u6574\u7684\u8BF7\u6C42",
-  "\u5E94\u8F93\u51FA\u7A7A",
-  "\u8F93\u51FA\u7A7A\u5B57\u7B26\u4E32",
-  "\u6309\u89C4\u5219",
-  "\u8FD9\u4E2Adraft",
-  "draft \u662F"
-];
-var HARNESS_INJECTION = {
-  tags: [
-    "system-reminder",
-    "relevant-memories",
-    "goal_round",
-    "available_skills",
-    "scene-navigation",
-    "memory-tools-guide",
-    "user-persona",
-    "aegis_dsh_routing_bootstrap"
-  ],
-  lines: [
-    /^Time sampled while[^\n]*/gm,
-    /^Browser time zone for this request:[^\n]*/gm,
-    /^Current local time:?[^\n]*/gm,
-    /^当前本地时间：[^\n]*/gm,
-    /^距本会话上一条消息已过去[^\n]*/gm,
-    /^Elapsed since[^\n]*/gm,
-    /^Current DSH file policy:[^\n]*/gm,
-    /^Current working directory:[^\n]*/gm,
-    /^Approval prompts are disabled[^\n]*/gm,
-    /^You are the root agent[^\n]*/gm
-  ]
-};
 var MEMORY_QUOTA = [
   { type: "persona", lines: 1 },
   // identity: name, role, relationship
@@ -136,7 +74,7 @@ var DEFAULT_CONFIG = {
   /** 0 means: derive it from maxPredictionChars, so nobody has to convert tokens by hand. */
   maxTokens: 0,
   /** Sampling temperature for the continuation. */
-  temperature: 0.2,
+  temperature: 0.7,
   /** Debounce before the client asks the host, in milliseconds. */
   debounceMs: 2e3
 };
@@ -154,7 +92,7 @@ var Config = z.object({
   maxDraftChars: z.number().default(DEFAULT_CONFIG.maxDraftChars).description("\u8349\u7A3F\u8D85\u8FC7\u6B64\u957F\u5EA6\u53EA\u53D6\u5C3E\u90E8").volatile(),
   maxPredictionChars: z.number().default(DEFAULT_CONFIG.maxPredictionChars).description("\u7EED\u5199\u6700\u591A\u5B57\u6570").volatile(),
   historyMessages: z.number().default(DEFAULT_CONFIG.historyMessages).description("\u672C\u9875\u6700\u8FD1\u8BF4\u5B8C\u7684\u53E5\u5B50\u6761\u6570").volatile(),
-  historyChars: z.number().default(DEFAULT_CONFIG.historyChars).description("\u5355\u53E5\u8BED\u6C14\u4FDD\u7559\u7684\u5B57\u6570").volatile(),
+  historyChars: z.number().default(DEFAULT_CONFIG.historyChars).description("\u5355\u53E5\u53C2\u8003\u4FDD\u7559\u7684\u5B57\u6570").volatile(),
   callTimeoutMs: z.number().default(DEFAULT_CONFIG.callTimeoutMs).description("\u5355\u6B21\u9884\u6D4B\u8D85\u65F6\u6BEB\u79D2\u6570").volatile(),
   maxTokens: z.number().default(DEFAULT_CONFIG.maxTokens).description("\u6A21\u578B\u5355\u6B21\u751F\u6210\u7684 token \u4E0A\u9650\uFF1B0 = \u6309\u7EED\u5199\u5B57\u6570\u81EA\u52A8\u4F30\u7B97").volatile(),
   temperature: z.number().default(DEFAULT_CONFIG.temperature).description("\u91C7\u6837\u6E29\u5EA6").volatile(),
@@ -208,6 +146,158 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+
+// src/shared/protocol.js
+var PREFIX = "/dsh-telepathy";
+var ROUTES = {
+  status: `${PREFIX}/status`,
+  predict: `${PREFIX}/predict`,
+  stream: `${PREFIX}/stream`,
+  ping: `${PREFIX}/ping`,
+  diag: `${PREFIX}/diag`
+};
+var LIMITS = {
+  /** Shorter drafts are not worth a model call. */
+  minDraft: 4,
+  /** Longer drafts are clipped; the tail is what a continuation depends on. */
+  maxDraft: 4e3,
+  /** A hint longer than this is not a hint. */
+  maxPrediction: 120,
+  /** A single completion attempt never runs longer than this. */
+  callTimeoutMs: 12e3,
+  /** How many earlier messages steer the continuation. */
+  historyMessages: 3,
+  /** How much of one earlier message is kept. */
+  historyChars: 200
+};
+function clipDraft(value, options = {}) {
+  const resolved = typeof options === "number" ? { maxDraft: options } : options;
+  const limit = resolved.maxDraft ?? LIMITS.maxDraft;
+  const minDraft = resolved.minDraft ?? LIMITS.minDraft;
+  if (typeof value !== "string") return "";
+  const text = value.trimEnd();
+  if (text === "") return "";
+  if (text.trimStart().startsWith("/")) return "";
+  if (/\s\/\S*$/.test(text)) return "";
+  if (text.trim().length < minDraft) return "";
+  return text.length <= limit ? text : text.slice(-limit);
+}
+var DRAFT_LEAD = "\u8FD9\u4E2A\u4EBA\u6B64\u523B\u6B63\u5728\u6253\u7684\u8FD9\u53E5\u8BDD\uFF1A";
+function buildMessages(draft) {
+  return [{ role: "user", content: [{ type: "text", text: `${DRAFT_LEAD}
+
+${draft}` }] }];
+}
+var PRIMARY_BREAKS = "\u3002\uFF01\uFF1F\uFF1B!?;";
+var SECONDARY_BREAKS = "\uFF0C\u3001\uFF1A,";
+var TRAILING_CLOSERS = "\u300D\u300F\u201D\u2019\uFF09)\u3011\u300B";
+function clipAtBoundary(text, max, mode = "head") {
+  if (typeof text !== "string" || text.length <= max) return text;
+  const floor = Math.floor(max * 0.6);
+  const cutAfter = (limit, from) => {
+    for (const breaks of [PRIMARY_BREAKS, SECONDARY_BREAKS]) {
+      for (let i = Math.min(limit, text.length) - 1; i >= from; i -= 1) {
+        const ch = text[i];
+        const isBreak = breaks.includes(ch) || ch === "." && (i + 1 >= text.length || /\s/.test(text[i + 1]));
+        if (!isBreak) continue;
+        let end = i + 1;
+        while (end < text.length && TRAILING_CLOSERS.includes(text[end])) end += 1;
+        return end;
+      }
+    }
+    return Math.min(limit, text.length);
+  };
+  if (mode === "head") {
+    const end = cutAfter(max, floor);
+    return `${text.slice(0, end).trimEnd()}\u2026`.slice(0, max + 1);
+  }
+  const tailWant = Math.floor(max * 0.6);
+  const headEnd = cutAfter(max - tailWant - 1, Math.floor((max - tailWant - 1) * 0.6));
+  let tailStart = text.length - tailWant;
+  for (const breaks of [`
+${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
+    let found = -1;
+    for (let i = tailStart; i < text.length; i += 1) {
+      if (breaks.includes(text[i])) {
+        found = i + 1;
+        break;
+      }
+    }
+    if (found > 0) {
+      tailStart = found;
+      break;
+    }
+  }
+  return `${text.slice(0, headEnd).trimEnd()}\u2026${text.slice(tailStart).trimStart()}`.slice(0, max + 1);
+}
+function fitToLimit(text, limit) {
+  if (typeof text !== "string" || text.length <= limit) return text;
+  return clipAtBoundary(text, limit, "head").replace(/[，、：,;；]+…$/, "\u2026");
+}
+function withoutBrokenSurrogates(text) {
+  return text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, "").replace(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "").replace(/\uFFFD/g, "");
+}
+var DELIMITER_PAIRS = { "\uFF08": "\uFF09", "(": ")", "\u3010": "\u3011", "[": "]", "\u300C": "\u300D", "\u300E": "\u300F" };
+function isBracketAside(text) {
+  if (text.length < 2) return false;
+  return DELIMITER_PAIRS[text[0]] === text[text.length - 1];
+}
+var SENTENCE_END = /[。！？!?]/;
+function oneSentence(text) {
+  const match = SENTENCE_END.exec(text);
+  if (match === null) return text;
+  const at = match.index;
+  const after = text.slice(at + 1).replace(/[。！？!?\s]+/g, "");
+  if (after === "") return text;
+  return text.slice(0, at).trim();
+}
+function cleanPrediction(raw, draft, options = {}) {
+  const limit = typeof options === "number" ? options : options.maxPrediction ?? LIMITS.maxPrediction;
+  if (typeof raw !== "string") return "";
+  const body = withoutBrokenSurrogates(raw).replace(/\s+/g, " ").trim();
+  const line = body.replace(/^["'“”‘’`「」『』]+|["'“”‘’`「」『』]+$/g, "").trim();
+  if (line === "") return "";
+  if (isBracketAside(line)) return "";
+  const typed = typeof draft === "string" ? draft : "";
+  if (typed.endsWith(line)) return "";
+  for (let overlap = Math.min(line.length, typed.length); overlap > 0; overlap -= 1) {
+    if (typed.endsWith(line.slice(0, overlap))) {
+      const rest = line.slice(overlap);
+      if (rest === "") return "";
+      return finish(rest, typed, limit);
+    }
+  }
+  return finish(line, typed, limit);
+}
+function finish(text, typed, limit) {
+  const single = oneSentence(text);
+  if (single === "") return "";
+  return fitToLimit(single, limit);
+}
+function normalizeModel(value) {
+  if (typeof value !== "string") return void 0;
+  const text = value.trim();
+  if (text === "" || text.length > 120) return void 0;
+  const parts = text.split("/");
+  if (parts.length > 2) return void 0;
+  const id = parts.length === 2 ? parts[1] : parts[0];
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(id)) return void 0;
+  return text;
+}
+function normalizeHistory(value, { max = LIMITS.historyMessages, chars = LIMITS.historyChars } = {}) {
+  if (!Array.isArray(value)) return [];
+  const kept = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    const text = entry.replace(/\s+/g, " ").trim();
+    if (text === "") continue;
+    kept.push(text.length > chars ? text.slice(0, chars) : text);
+    if (kept.length === max) break;
+  }
+  return kept;
+}
+
+// src/host/context.js
 var CONTEXT_LIMITS = {
   messages: 6,
   messageChars: 400,
@@ -215,20 +305,20 @@ var CONTEXT_LIMITS = {
   memoryLineChars: 200,
   cacheMs: 6e4
 };
-function stripInjected(text) {
-  let out = text;
-  for (const tag of HARNESS_INJECTION.tags) {
-    out = out.replace(new RegExp(`<${tag}>[\\s\\S]*?</${tag}>`, "gi"), " ");
+var ENVELOPE_TAG = /^<([a-z][a-z0-9_-]*)\b[^>]*>[\s\S]*?<\/\1>/i;
+function stripEnvelope(text) {
+  let out = text.trim();
+  for (; ; ) {
+    const match = ENVELOPE_TAG.exec(out);
+    if (!match) break;
+    out = out.slice(match[0].length).trim();
   }
-  for (const line of HARNESS_INJECTION.lines) out = out.replace(line, " ");
-  return out.replace(/\s+/g, " ").trim();
+  return out.trim();
 }
 function messageText(message) {
   const content = message?.content;
-  if (typeof content === "string") return stripInjected(content);
-  if (!Array.isArray(content)) return "";
-  const joined = content.filter((block) => block && block.type === "text" && typeof block.text === "string").map((block) => block.text).join(" ");
-  return stripInjected(joined);
+  const raw = typeof content === "string" ? content : Array.isArray(content) ? content.filter((block) => block && block.type === "text" && typeof block.text === "string").map((block) => block.text).join("\n") : "";
+  return stripEnvelope(raw).replace(/\s+/g, " ").trim();
 }
 function readConversation(sessions, sessionId, options = {}) {
   if (typeof sessionId !== "string" || sessionId === "") return [];
@@ -244,14 +334,29 @@ function readConversation(sessions, sessionId, options = {}) {
   const max = options.messages ?? CONTEXT_LIMITS.messages;
   const maxChars = options.messageChars ?? CONTEXT_LIMITS.messageChars;
   const picked = [];
-  for (const message of messages) {
+  for (let index = messages.length - 1; index >= 0 && picked.length < max; index -= 1) {
+    const message = messages[index];
     const role = message?.role;
     if (role !== "user" && role !== "assistant") continue;
+    const source2 = message?.source?.kind;
+    if (role === "user" && typeof source2 === "string" && source2 !== "user") continue;
     const text = messageText(message).trim();
     if (text === "") continue;
-    picked.push({ role, text: text.slice(0, maxChars) });
+    const clip = role === "assistant" ? Math.min(maxChars, 200) : maxChars;
+    const turn = { role, text: clipAtBoundary(text, clip, "middle") };
+    if (typeof source2 === "string") turn.source = source2;
+    picked.push(turn);
   }
-  return picked.slice(-max);
+  picked.reverse();
+  const merged = [];
+  for (const turn of picked) {
+    const last = merged[merged.length - 1];
+    if (last && last.role === turn.role) last.text = `${last.text}
+${turn.text}`;
+    else merged.push(turn);
+  }
+  if (merged[0]?.role === "assistant") merged.shift();
+  return merged;
 }
 function parseRecord(source2) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(source2);
@@ -306,7 +411,11 @@ function readMemoryDb(dbPath = memoryDbPath(), options = {}) {
     );
     if (tables.has("memories")) {
       for (const row of db.prepare("select text, tags, pinned from memories order by pinned desc, updated_at desc limit 500").all()) {
-        const body = String(row.text ?? "").replace(/\s+/g, " ").trim().slice(0, maxChars);
+        const body = clipAtBoundary(
+          String(row.text ?? "").replace(/\s+/g, " ").trim(),
+          maxChars,
+          "head"
+        );
         if (body === "") continue;
         const tag = String(row.tags ?? "").split(",")[0].trim();
         records.push({
@@ -320,7 +429,11 @@ function readMemoryDb(dbPath = memoryDbPath(), options = {}) {
       for (const row of db.prepare(
         "select content, type, priority from l1_records where valid_to is null or valid_to = '' order by priority desc limit 500"
       ).all()) {
-        const body = String(row.content ?? "").replace(/\s+/g, " ").trim().slice(0, maxChars);
+        const body = clipAtBoundary(
+          String(row.content ?? "").replace(/\s+/g, " ").trim(),
+          maxChars,
+          "head"
+        );
         if (body === "") continue;
         records.push({
           type: String(row.type ?? "").toLowerCase() || "memory",
@@ -430,7 +543,7 @@ function readMemoryFiles(roots, options = {}) {
         records.push({
           type: recordType === "" ? "memory" : recordType,
           priority: scoreOf(record.meta.priority),
-          body: record.body.slice(0, maxChars)
+          body: clipAtBoundary(record.body, maxChars, "head")
         });
         continue;
       }
@@ -438,7 +551,7 @@ function readMemoryFiles(roots, options = {}) {
       const stem = basename(file, ".md").toLowerCase().replace(/[^a-z0-9]+/g, "-") || "memory";
       const plainType = parent === "memory" || parent === "memories" || parent.startsWith(".") ? stem : parent;
       for (const body of markdownBlocks(source2)) {
-        records.push({ type: plainType === "" ? "memory" : plainType, priority: 70, body: body.slice(0, maxChars) });
+        records.push({ type: plainType === "" ? "memory" : plainType, priority: 70, body: clipAtBoundary(body, maxChars, "head") });
       }
     }
   }
@@ -471,7 +584,7 @@ function readMemoryJsonl(roots, options = {}) {
         if (parsed === null || typeof parsed !== "object") continue;
         const body = fields.map((field) => parsed[field]).find((value) => typeof value === "string");
         if (typeof body !== "string") continue;
-        const text = body.replace(/\s+/g, " ").trim().slice(0, maxChars);
+        const text = clipAtBoundary(body.replace(/\s+/g, " ").trim(), maxChars, "head");
         if (text === "") continue;
         records.push({
           type: String(parsed.type ?? "memory").toLowerCase() || "memory",
@@ -517,7 +630,7 @@ function readMemory(rootDir = memoryRoot(), options = {}) {
   const MERGE_PREFIX = 600;
   const add = (record) => {
     const key = keyOf(record.body);
-    const body = record.body.slice(0, maxChars);
+    const body = clipAtBoundary(record.body, maxChars, "head");
     const hit = seen.get(key);
     if (hit !== void 0) {
       if (record.body.length > records[hit].body.length) records[hit] = { ...record, body };
@@ -649,102 +762,6 @@ function createContextReader({
   };
 }
 
-// src/shared/protocol.js
-var PREFIX = "/dsh-telepathy";
-var ROUTES = {
-  status: `${PREFIX}/status`,
-  predict: `${PREFIX}/predict`,
-  stream: `${PREFIX}/stream`,
-  ping: `${PREFIX}/ping`,
-  diag: `${PREFIX}/diag`
-};
-var LIMITS = {
-  /** Shorter drafts are not worth a model call. */
-  minDraft: 4,
-  /** Longer drafts are clipped; the tail is what a continuation depends on. */
-  maxDraft: 4e3,
-  /** A hint longer than this is not a hint. */
-  maxPrediction: 120,
-  /** A single completion attempt never runs longer than this. */
-  callTimeoutMs: 12e3,
-  /** How many earlier messages steer the continuation. */
-  historyMessages: 3,
-  /** How much of one earlier message is kept. */
-  historyChars: 200,
-  profileLines: 8,
-  profileChars: 120
-};
-function clipDraft(value, options = {}) {
-  const resolved = typeof options === "number" ? { maxDraft: options } : options;
-  const limit = resolved.maxDraft ?? LIMITS.maxDraft;
-  const minDraft = resolved.minDraft ?? LIMITS.minDraft;
-  if (typeof value !== "string") return "";
-  const text = value.trimEnd();
-  if (text === "") return "";
-  if (text.trimStart().startsWith("/")) return "";
-  if (/\s\/\S*$/.test(text)) return "";
-  if (text.trim().length < minDraft) return "";
-  if (!text.includes("/") && text.trim().length >= 6) {
-    const head = text.trimStart();
-    const chineseRequest = ASSISTANT_REQUEST.chineseOpeners.some((opener) => head.startsWith(opener)) && ASSISTANT_REQUEST.addressedToAssistant.test(text);
-    if (ASSISTANT_REQUEST.englishOpeners.test(head) || chineseRequest) return "";
-  }
-  if (/[。！？!?…]+\s*$/.test(text)) return "";
-  return text.length <= limit ? text : text.slice(-limit);
-}
-function buildMessages(draft) {
-  return [{ role: "user", content: [{ type: "text", text: draft }] }];
-}
-function isMetaCommentary(text) {
-  if (typeof text !== "string") return false;
-  const lower = text.toLowerCase();
-  return META_COMMENTARY.some((marker) => lower.includes(marker));
-}
-function withoutBrokenSurrogates(text) {
-  return text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, "").replace(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "").replace(/\uFFFD/g, "");
-}
-function cleanPrediction(raw, draft, options = {}) {
-  const limit = typeof options === "number" ? options : options.maxPrediction ?? LIMITS.maxPrediction;
-  if (typeof raw !== "string") return "";
-  const line = withoutBrokenSurrogates(raw).replace(/\s+/g, " ").trim().replace(/^["'“”‘’`「」『』]+|["'“”‘’`「」『』]+$/g, "").trim();
-  if (line === "") return "";
-  if (isMetaCommentary(line)) return "";
-  const typed = typeof draft === "string" ? draft : "";
-  if (typed.endsWith(line)) return "";
-  for (let overlap = Math.min(line.length, typed.length); overlap > 0; overlap -= 1) {
-    if (typed.endsWith(line.slice(0, overlap))) {
-      const rest = line.slice(overlap);
-      return rest.length > limit || rest === "" ? "" : rest;
-    }
-  }
-  return line.length > limit ? "" : line;
-}
-function normalizeModel(value) {
-  if (typeof value !== "string") return void 0;
-  const text = value.trim();
-  if (text === "" || text.length > 120) return void 0;
-  const parts = text.split("/");
-  if (parts.length > 2) return void 0;
-  const id = parts.length === 2 ? parts[1] : parts[0];
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(id)) return void 0;
-  return text;
-}
-function normalizeProfile(value, { max = LIMITS.profileLines, chars = LIMITS.profileChars } = {}) {
-  return normalizeHistory(value, { max, chars });
-}
-function normalizeHistory(value, { max = LIMITS.historyMessages, chars = LIMITS.historyChars } = {}) {
-  if (!Array.isArray(value)) return [];
-  const kept = [];
-  for (const entry of value) {
-    if (typeof entry !== "string") continue;
-    const text = entry.replace(/\s+/g, " ").trim();
-    if (text === "") continue;
-    kept.push(text.length > chars ? text.slice(0, chars) : text);
-    if (kept.length === max) break;
-  }
-  return kept;
-}
-
 // src/host/http.js
 var JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -790,63 +807,37 @@ function ownRoute(ctx, route) {
 // src/host/predict.js
 import { clearTimeout, setTimeout } from "node:timers";
 var PROMPT_LINES = [
-  "You are the assistant the user already talks to in this host: same voice, same memory, no separate persona.",
-  "The user is halfway through typing their next message. Your job is to guess what they are about to say \u2014 the thought they are reaching for \u2014 and write the rest of it, so the whole line reads as their own sentence.",
-  "Predict the content they mean, not just the rhythm of their typing: use what is known about them and what this conversation is about to work out the intent behind the half-sentence.",
-  "Read the draft as half of a thought. Decide where they are going with it, then write what they would actually type next to get there \u2014 a new point, a question, a decision, whatever the thread calls for. Do not echo, restate, paraphrase or extend the draft's own wording; if the continuation could be guessed by copying their last words, it is wrong.",
-  "You are not the recipient of the draft and you are not being asked for help. Never answer, reply, explain, comment, greet, or speak in the assistant's voice. Never mention the draft or yourself.",
-  "Write only the characters that come next in their sentence, in their language, tone and level of formality.",
-  "Output ONLY the characters to insert after the draft: no quotes, no markdown, no repetition of the draft, no lead-in.",
-  "Length: as long as the thought needs, up to __MAX_PREDICTION__ characters \u2014 a short fragment when the sentence is nearly done, the whole remaining thought when it is not. Never stop mid-word.",
-  "If the draft already stands on its own, is a complete question or request, or ends with \u3002.!?\uFF01\uFF1F, output nothing at all.",
-  "Examples (synthetic):",
-  'draft "\u4E0B\u5468\u4E09\u4E4B\u524D\u628A\u62A5\u544A" -> "\u6539\u5B8C\uFF0C\u5148\u53D1\u4F60\u8FC7\u76EE"',
-  'draft "\u8FD9\u6B21\u7684\u7248\u672C\u6BD4\u4E0A\u6B21" -> "\u7A33\u5F88\u591A\uFF0C\u53EF\u4EE5\u6309\u8FD9\u4E2A\u53D1\u4E86"',
-  'draft "\u5E2E\u6211\u628A\u4F1A\u8BAE\u7EAA\u8981\u6574\u7406\u4E00\u4E0B" -> "" (already a complete request: stay silent)',
-  'draft "I need to fix the" -> "login flow before Friday"',
-  'draft "\u660E\u5929\u7684\u4F1A\u8BAE\u6539\u5230" -> "\u4E0B\u5348\u4E09\u70B9\uFF0C\u5730\u70B9\u4E0D\u53D8"',
-  'draft "\u8FD9\u53F0\u670D\u52A1\u5668\u6700\u8FD1" -> "\u8001\u5728\u534A\u591C\u91CD\u542F\uFF0C\u5148\u770B\u770B\u65E5\u5FD7\u5427" (guessing where they are going, not echoing their words)'
+  "\u4F60\u4E86\u89E3\u8FD9\u4E2A\u4EBA\uFF1A\u4ED6\u7684\u8BB0\u5FC6\u3001\u4ED6\u624B\u5934\u7684\u4E8B\u3001\u4F60\u4EEC\u8FD9\u6BB5\u5BF9\u8BDD\u3002",
+  "\u4ED6\u5728\u8F93\u5165\u6846\u91CC\u6709\u4E00\u53E5\u8BDD\uFF0C\u8FD8\u6CA1\u8BF4\u5B8C\u3002",
+  "\u5224\u65AD\u4ED6\u771F\u6B63\u60F3\u8868\u8FBE\u4EC0\u4E48\uFF0C\u628A\u90A3\u4E2A\u610F\u601D\u5199\u6210\u8FD9\u53E5\u8BDD\u540E\u9762\u7684\u6587\u5B57\uFF1A\u4ED6\u8981\u8BF4\u7684\u4E8B\u3001\u8981\u63D0\u7684\u9700\u8981\u3001\u8981\u505A\u7684\u51B3\u5B9A\uFF0C\u4E0D\u662F\u4F60\u7684\u56DE\u7B54\u3001\u89E3\u91CA\u6216\u8BC4\u8BBA\u3002",
+  "\u53EA\u5199\u7F3A\u7684\u90A3\u90E8\u5206\u6587\u5B57\uFF0C\u4E0D\u590D\u8FF0\u4ED6\u5DF2\u7ECF\u5199\u8FC7\u7684\uFF0C\u4E0D\u52A0\u5F15\u53F7\u3001\u4E0D\u89E3\u91CA\u3002\u8FD9\u53E5\u8BDD\u5DF2\u7ECF\u5B8C\u6574\uFF0C\u5C31\u4EC0\u4E48\u90FD\u4E0D\u8F93\u51FA\u3002"
 ];
 function renderPrompt(maxPrediction) {
   return PROMPT_LINES.map((line) => line.replace("__MAX_PREDICTION__", String(maxPrediction))).join("\n");
 }
 var SYSTEM_PROMPT = renderPrompt(LIMITS.maxPrediction);
-var CONTEXT_PROMPT_LEAD = "Earlier messages the user typed on this page, oldest first. They show what this person is getting at; do not repeat them:";
-var PROFILE_PROMPT_LEAD = "What the user has said about themselves \u2014 use it to understand what they mean, never mention it:";
-var FACTS_PROMPT_LEAD = "Facts about this feature itself, straight from its code. When the user is typing a question about these, finish the question in their own voice, or start with the short fact \u2014 never answer as an assistant, never explain that you are one:";
-var MEMORY_PROMPT_LEAD = "What the assistant already knows about this user and their work from long-term memory. Use it to understand what they mean, never mention it, never quote it:";
-var CONVERSATION_PROMPT_LEAD = "The conversation this session has had so far, oldest first. The draft is the user\u2019s next message in it: stay on its subject and match its tone:";
-function profileLines(profile) {
-  return Array.isArray(profile) ? profile.filter((line) => typeof line === "string" && line.trim() !== "") : [];
-}
-function buildSystemPrompt({ history = [], profile = [], conversation = [], memory = [], facts = [], maxPrediction = LIMITS.maxPrediction } = {}) {
+var CONTEXT_PROMPT_LEAD = "\u8FD9\u6BB5\u5BF9\u8BDD\uFF08\u4F60\u53EA\u7528\u6765\u7406\u89E3\u4ED6\u5728\u56DE\u5E94\u4EC0\u4E48\uFF0C\u4E0D\u8981\u63A5\u7740\u4F60\u81EA\u5DF1\u90A3\u53E5\u5F80\u4E0B\u5199\uFF09\uFF1A";
+var MEMORY_PROMPT_LEAD = "\u4F60\u5BF9\u8FD9\u4E2A\u4EBA\u7684\u4E86\u89E3\uFF1A";
+var FACTS_PROMPT_LEAD = "\u8FD9\u4E2A\u63D2\u4EF6\u81EA\u5DF1\u7684\u53C2\u6570\uFF1A";
+function buildSystemPrompt({ history = [], facts = [], conversation = [], memory = [], maxPrediction = LIMITS.maxPrediction } = {}) {
   const recent = Array.isArray(history) ? history.filter((line) => typeof line === "string" && line.trim() !== "") : [];
-  const about = profileLines(profile);
-  const turns = Array.isArray(conversation) ? conversation.filter((turn) => turn && typeof turn.text === "string" && turn.text.trim() !== "") : [];
+  const aboutPlugin = Array.isArray(facts) ? facts.filter((line) => typeof line === "string" && line.trim() !== "") : [];
+  const turns = Array.isArray(conversation) ? conversation.filter((turn) => turn && typeof turn.text === "string" && turn.text.trim() !== "" && (turn.role === void 0 || turn.role === "user" || turn.role === "assistant")) : [];
   const known = Array.isArray(memory) ? memory.filter((line) => typeof line === "string" && line.trim() !== "") : [];
-  const knownFacts = Array.isArray(facts) ? facts.filter((line) => typeof line === "string" && line.trim() !== "") : [];
   const sections = [renderPrompt(maxPrediction)];
-  if (knownFacts.length > 0) {
+  if (aboutPlugin.length > 0) {
     sections.push(`${FACTS_PROMPT_LEAD}
-${knownFacts.map((line) => `- ${line.trim()}`).join("\n")}`);
+${aboutPlugin.map((line) => `- ${line.trim()}`).join("\n")}`);
   }
   if (known.length > 0) {
     sections.push(`${MEMORY_PROMPT_LEAD}
 ${known.map((line) => `- ${line.trim()}`).join("\n")}`);
   }
-  if (about.length > 0) {
-    sections.push(`${PROFILE_PROMPT_LEAD}
-${about.map((line) => `- ${line.trim()}`).join("\n")}`);
-  }
-  if (turns.length > 0) {
-    const lines = turns.map((turn) => `${turn.role === "assistant" ? "assistant" : "user"}: ${turn.text.trim()}`).join("\n");
-    sections.push(`${CONVERSATION_PROMPT_LEAD}
-${lines}`);
-  }
-  if (recent.length > 0) {
-    const lines = recent.map((line, index) => `${index + 1}. ${line.trim()}`).join("\n");
+  const fromTurns = turns.map((turn, index) => `${index + 1}. ${turn.role === "assistant" ? "\u52A9\u624B" : "\u7528\u6237"}\uFF1A${turn.text.trim()}`);
+  const said = fromTurns.length > 0 ? fromTurns : recent.map((line, index) => `${index + 1}. \u7528\u6237\uFF1A${line.trim()}`);
+  if (said.length > 0) {
     sections.push(`${CONTEXT_PROMPT_LEAD}
-${lines}`);
+${said.join("\n")}`);
   }
   return sections.join("\n\n");
 }
@@ -858,8 +849,8 @@ function buildOptions(call, draft, signal, parts = {}) {
     signal
   };
 }
-function isUsableFinish(finish) {
-  const kind = finish && typeof finish === "object" ? finish.kind : void 0;
+function isUsableFinish(finish2) {
+  const kind = finish2 && typeof finish2 === "object" ? finish2.kind : void 0;
   return kind === "stop" || kind === "tool-calls" || kind === "max-tokens";
 }
 function collectText(events) {
@@ -896,15 +887,15 @@ async function streamPrediction(call, draft, signal, parts = {}, onDelta, budget
   })();
   try {
     const events = await Promise.race([consume, expired]);
-    const finish = events.find((chunk) => chunk.type === "finish")?.reason;
-    if (isUsableFinish(finish) === false) {
-      const kind = finish && typeof finish === "object" ? finish.kind : void 0;
+    const finish2 = events.find((chunk) => chunk.type === "finish")?.reason;
+    if (isUsableFinish(finish2) === false) {
+      const kind = finish2 && typeof finish2 === "object" ? finish2.kind : void 0;
       const detail = kind === "aborted" ? "the request was aborted" : `the provider reported ${String(kind)}`;
       throw new Error(`the model call did not finish: ${detail}`);
     }
     const text = collectText(events);
     if (text === "") throw new Error("the model returned no text");
-    return { text, finish };
+    return { text, finish: finish2 };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
@@ -913,7 +904,7 @@ async function streamPrediction(call, draft, signal, parts = {}, onDelta, budget
 
 // src/host/predictor.js
 var EFFORT_CANDIDATES = ["minimal", "low", void 0];
-var CALL_CONFIG = { maxTokens: 0, temperature: 0.2 };
+var CALL_CONFIG = { maxTokens: 0, temperature: 0.7 };
 function tokenBudget(chars) {
   return Math.max(240, Math.ceil(chars * 2.4));
 }
@@ -921,7 +912,6 @@ function settingsOf(configured) {
   const source2 = configured && typeof configured === "object" ? configured : {};
   return {
     model: typeof source2.model === "string" ? source2.model : "",
-    profile: source2.profile,
     minDraft: Number.isFinite(source2.minDraftChars) ? source2.minDraftChars : void 0,
     maxDraft: Number.isFinite(source2.maxDraftChars) ? source2.maxDraftChars : void 0,
     maxPrediction: Number.isFinite(source2.maxPredictionChars) ? source2.maxPredictionChars : void 0,
@@ -943,9 +933,8 @@ function resolveModel(selection, override, configured) {
   }
   return { provider: "unknown", model: "unknown" };
 }
-function isUnsupportedEffort(error) {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.includes("does not support reasoning effort");
+function isAbort(error) {
+  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
 }
 function describe(error) {
   return String(error instanceof Error ? error.message : error);
@@ -970,8 +959,8 @@ function pluginFacts(route, memoryUsed, configured) {
 }
 async function predict(ctx, { draft, model, history = [], conversation = [], memory = [], onDelta, debug: verbose = false }, configured) {
   const settings = settingsOf(configured);
-  const profile = normalizeProfile(settings.profile);
   const started = Date.now();
+  let lastError = "";
   const route = await pickRoute(ctx, model, settings);
   const facts = pluginFacts(route, memory.length, settings);
   const debug = {
@@ -982,6 +971,7 @@ async function predict(ctx, { draft, model, history = [], conversation = [], mem
     context: history.length,
     conversation: conversation.length,
     conversationRoles: conversation.map((message) => message.role),
+    conversationSources: conversation.map((message) => message.source ?? null),
     conversationChars: conversation.reduce((total, message) => total + message.text.length, 0),
     // Only when a caller asks: the first characters of what the reader got.
     ...verbose === true ? { conversationPreview: conversation.map((message) => `${message.role}:${message.text.slice(0, 24)}`) } : {},
@@ -996,27 +986,27 @@ async function predict(ctx, { draft, model, history = [], conversation = [], mem
     try {
       prepared = await ctx.llm.prepareCall({ maxTokens: budget, temperature: settings.temperature, ...route, reasoningEffort: effort });
     } catch (error) {
-      if (isUnsupportedEffort(error)) continue;
+      if (!isAbort(error)) continue;
       return { prediction: "", ms: Date.now() - started, debug: { ...debug, error: describe(error) } };
     }
     try {
-      const { text, finish } = await streamPrediction(
+      const { text, finish: finish2 } = await streamPrediction(
         prepared,
         draft,
         void 0,
-        { history, profile, conversation, memory, facts, maxPrediction: settings.maxPrediction },
+        { history, facts, conversation, memory, maxPrediction: settings.maxPrediction },
         onDelta,
         { timeoutMs: settings.timeoutMs }
       );
-      debug.finish = finish && typeof finish === "object" ? finish.kind : void 0;
+      debug.finish = finish2 && typeof finish2 === "object" ? finish2.kind : void 0;
       const prediction = cleanPrediction(text, draft, { maxPrediction: settings.maxPrediction });
       return prediction === "" ? { prediction: "", ms: Date.now() - started, debug: { ...debug, reason: "nothing to add" } } : { prediction, ms: Date.now() - started, debug };
     } catch (error) {
-      if (isUnsupportedEffort(error)) continue;
+      if (!isAbort(error)) continue;
       return { prediction: "", ms: Date.now() - started, debug: { ...debug, error: describe(error) } };
     }
   }
-  return { prediction: "", ms: Date.now() - started, debug: { ...debug, error: "no usable reasoning-effort level" } };
+  return { prediction: "", ms: Date.now() - started, debug: { ...debug, error: lastError || "no usable reasoning-effort level" } };
 }
 var PredictionRunner = class {
   /**
@@ -1056,6 +1046,7 @@ var PredictionRunner = class {
 };
 
 // src/host/routes.js
+var HOST_BOOT = String(Date.now());
 function memoryOverride(body) {
   if (body?.debug !== true || !Array.isArray(body?.memory)) return void 0;
   return body.memory.filter((line) => typeof line === "string" && line.trim() !== "").slice(0, 48);
@@ -1083,9 +1074,9 @@ function createRoutes(state) {
           ok: true,
           plugin: state.name,
           version: state.version,
+          hostBoot: HOST_BOOT,
           model: route === void 0 ? null : { provider: route.provider, model: route.model },
           pinnedModel: typeof state.config?.model === "string" ? state.config.model : null,
-          profileLines: normalizeProfile(state.config?.profile).length,
           memoryLines,
           /** What the composer needs to behave like this config: the client reads it once per mount. */
           client: {
@@ -1197,12 +1188,13 @@ data: ${JSON.stringify(data)}
           }
           let pending = "";
           let lastSentAt = 0;
+          const maxPrediction = state.config?.maxPredictionChars ?? LIMITS.maxPrediction;
           const onDelta = (text) => {
-            pending = text;
+            pending = cleanPrediction(text, draft, { maxPrediction });
             const now = Date.now();
             if (now - lastSentAt < 60) return;
             lastSentAt = now;
-            send("delta", { text });
+            send("delta", { text: pending });
           };
           const result = await state.runner.runStreaming({
             draft,

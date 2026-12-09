@@ -15,7 +15,8 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
-import { HARNESS_INJECTION, MEMORY_MAX_PER_TYPE, MEMORY_QUOTA } from '../shared/lexicon.js'
+import { clipAtBoundary } from '../shared/protocol.js'
+import { MEMORY_MAX_PER_TYPE, MEMORY_QUOTA } from '../shared/lexicon.js'
 
 export const CONTEXT_LIMITS = {
   messages: 6,
@@ -33,31 +34,43 @@ export const CONTEXT_LIMITS = {
 
 /** Text blocks of one derived message, flattened. */
 
+
 /**
- * Strip harness scaffolding from a user turn, keeping only what the person
- * actually typed — context built from reminders would teach the model nothing.
- * @param {string} text
- * @returns {string}
+ * Some hosts wrap their own injections in angle-bracket blocks inside a user
+ * turn. Those blocks are envelope, whatever their wording; what is left is what
+ * the person typed. Message-level injections are dropped earlier, by the
+ * provenance the host records for each message.
  */
-function stripInjected(text) {
-  let out = text
-  for (const tag of HARNESS_INJECTION.tags) {
-    out = out.replace(new RegExp(`<${tag}>[\\s\\S]*?</${tag}>`, 'gi'), ' ')
+const ENVELOPE_TAG = /^<([a-z][a-z0-9_-]*)\b[^>]*>[\s\S]*?<\/\1>/i
+
+function stripEnvelope(text) {
+  let out = text.trim()
+  for (;;) {
+    const match = ENVELOPE_TAG.exec(out)
+    if (!match) break
+    out = out.slice(match[0].length).trim()
   }
-  for (const line of HARNESS_INJECTION.lines) out = out.replace(line, ' ')
-  return out.replace(/\s+/g, ' ').trim()
+  return out.trim()
 }
 
 function messageText(message) {
   const content = message?.content
-  if (typeof content === 'string') return stripInjected(content)
-  if (!Array.isArray(content)) return ''
-  const joined = content
-    .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
-    .map((block) => block.text)
-    .join(' ')
-  return stripInjected(joined)
+  const raw = typeof content === 'string'
+    ? content
+    : Array.isArray(content)
+      ? content
+        .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
+        .map((block) => block.text)
+        .join('\n')
+      : ''
+  return stripEnvelope(raw).replace(/\s+/g, ' ').trim()
 }
+
+/**
+ * Keep both ends of a long message: the last lines are where the person says
+ * what they want next, and keeping only the opening line left the model
+ * reading the assistant's introduction instead of the point.
+ */
 
 /** The session's own transcript, oldest first, bounded. */
 export function readConversation(sessions, sessionId, options = {}) {
@@ -73,15 +86,42 @@ export function readConversation(sessions, sessionId, options = {}) {
   }
   const max = options.messages ?? CONTEXT_LIMITS.messages
   const maxChars = options.messageChars ?? CONTEXT_LIMITS.messageChars
+  // Walk backwards so injected records never take the six slots: only messages
+  // that survive the provenance filter count toward the limit, and the line
+  // still ends at the most recent exchange.
   const picked = []
-  for (const message of messages) {
+  for (let index = messages.length - 1; index >= 0 && picked.length < max; index -= 1) {
+    const message = messages[index]
     const role = message?.role
+    // The dialogue line, both sides: a greeting answers something the assistant
+    // said a minute ago, which no single user line can show. The assistant side
+    // is background only, so it gets a shorter clip.
     if (role !== 'user' && role !== 'assistant') continue
+    // The host records who produced a message. Anything it injected (clock
+    // lines, recalled memory, skills, heartbeats) is not something this person
+    // typed, so provenance — not its wording — decides what is dropped.
+    const source = message?.source?.kind
+    if (role === 'user' && typeof source === 'string' && source !== 'user') continue
     const text = messageText(message).trim()
     if (text === '') continue
-    picked.push({ role, text: text.slice(0, maxChars) })
+    const clip = role === 'assistant' ? Math.min(maxChars, 200) : maxChars
+    const turn = { role, text: clipAtBoundary(text, clip, 'middle') }
+    if (typeof source === 'string') turn.source = source
+    picked.push(turn)
   }
-  return picked.slice(-max)
+  picked.reverse()
+  // One entry per speaker in a row: a turn the host split across steps is still
+  // one turn, and the reader wants the exchange, not the bookkeeping.
+  const merged = []
+  for (const turn of picked) {
+    const last = merged[merged.length - 1]
+    if (last && last.role === turn.role) last.text = `${last.text}\n${turn.text}`
+    else merged.push(turn)
+  }
+  // The line reads as the person speaking first and last: a leftover leading
+  // assistant turn is background the next user line already answers.
+  if (merged[0]?.role === 'assistant') merged.shift()
+  return merged
 }
 
 /** Front matter of one `.memory.md` record: only the few keys we use. */
@@ -167,10 +207,13 @@ export function readMemoryDb(dbPath = memoryDbPath(), options = {}) {
       for (const row of db
         .prepare('select text, tags, pinned from memories order by pinned desc, updated_at desc limit 500')
         .all()) {
-        const body = String(row.text ?? '')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, maxChars)
+        const body = clipAtBoundary(
+          String(row.text ?? '')
+            .replace(/\s+/g, ' ')
+            .trim(),
+          maxChars,
+          'head',
+        )
         if (body === '') continue
         const tag = String(row.tags ?? '').split(',')[0].trim()
         records.push({
@@ -187,10 +230,13 @@ export function readMemoryDb(dbPath = memoryDbPath(), options = {}) {
           "select content, type, priority from l1_records where valid_to is null or valid_to = '' order by priority desc limit 500",
         )
         .all()) {
-        const body = String(row.content ?? '')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, maxChars)
+        const body = clipAtBoundary(
+          String(row.content ?? '')
+            .replace(/\s+/g, ' ')
+            .trim(),
+          maxChars,
+          'head',
+        )
         if (body === '') continue
         records.push({
           type: String(row.type ?? '').toLowerCase() || 'memory',
@@ -329,7 +375,7 @@ export function readMemoryFiles(roots, options = {}) {
         records.push({
           type: recordType === '' ? 'memory' : recordType,
           priority: scoreOf(record.meta.priority),
-          body: record.body.slice(0, maxChars),
+          body: clipAtBoundary(record.body, maxChars, 'head'),
         })
         continue
       }
@@ -339,7 +385,7 @@ export function readMemoryFiles(roots, options = {}) {
       const stem = basename(file, '.md').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'memory'
       const plainType = parent === 'memory' || parent === 'memories' || parent.startsWith('.') ? stem : parent
       for (const body of markdownBlocks(source)) {
-        records.push({ type: plainType === '' ? 'memory' : plainType, priority: 70, body: body.slice(0, maxChars) })
+        records.push({ type: plainType === '' ? 'memory' : plainType, priority: 70, body: clipAtBoundary(body, maxChars, 'head') })
       }
     }
   }
@@ -378,7 +424,7 @@ export function readMemoryJsonl(roots, options = {}) {
         if (parsed === null || typeof parsed !== 'object') continue
         const body = fields.map((field) => parsed[field]).find((value) => typeof value === 'string')
         if (typeof body !== 'string') continue
-        const text = body.replace(/\s+/g, ' ').trim().slice(0, maxChars)
+        const text = clipAtBoundary(body.replace(/\s+/g, ' ').trim(), maxChars, 'head')
         if (text === '') continue
         records.push({
           type: String(parsed.type ?? 'memory').toLowerCase() || 'memory',
@@ -442,7 +488,7 @@ export function readMemory(rootDir = memoryRoot(), options = {}) {
   // the same note). The longer copy wins, because it carries more of the fact.
   const add = (record) => {
     const key = keyOf(record.body)
-    const body = record.body.slice(0, maxChars)
+    const body = clipAtBoundary(record.body, maxChars, 'head')
     const hit = seen.get(key)
     if (hit !== undefined) {
       if (record.body.length > records[hit].body.length) records[hit] = { ...record, body }
