@@ -14,13 +14,15 @@
     /** Longer drafts are clipped; the tail is what a continuation depends on. */
     maxDraft: 4e3,
     /** A hint longer than this is not a hint. */
-    maxPrediction: 120,
+    maxPrediction: 400,
     /** A single completion attempt never runs longer than this. */
     callTimeoutMs: 12e3,
     /** How many earlier messages steer the continuation. */
     historyMessages: 3,
     /** How much of one earlier message is kept. */
-    historyChars: 200
+    historyChars: 200,
+    /** Largest request body the routes accept, in bytes. */
+    bodyBytes: 256 * 1024
   };
   function clipDraft(value, options = {}) {
     const resolved = typeof options === "number" ? { maxDraft: options } : options;
@@ -131,6 +133,8 @@ ${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
     let debounceMs = options.debounceMs ?? DEBOUNCE_MS;
     let minDraft = LIMITS.minDraft;
     let maxPrediction = LIMITS.maxPrediction;
+    let historyMax = LIMITS.historyMessages;
+    let historyChars = LIMITS.historyChars;
     const listeners = /* @__PURE__ */ new Set();
     let prediction = "";
     let draftAtRequest = "";
@@ -215,6 +219,10 @@ ${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
         });
         if (controller !== current) return;
         if (!response.ok || !response.body || typeof response.body.getReader !== "function") {
+          try {
+            await response.body?.cancel?.();
+          } catch {
+          }
           await requestOnce(draft, current);
           return;
         }
@@ -245,14 +253,21 @@ ${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
       if (Number.isFinite(settings.maxPredictionChars) && settings.maxPredictionChars >= 8) {
         maxPrediction = settings.maxPredictionChars;
       }
+      if (Number.isFinite(settings.historyMessages) && settings.historyMessages >= 0) {
+        historyMax = Math.trunc(settings.historyMessages);
+      }
+      if (Number.isFinite(settings.historyChars) && settings.historyChars >= 1) {
+        historyChars = Math.trunc(settings.historyChars);
+      }
     }
     function stillRelevant(draft) {
       const current = lastDraft.trimEnd();
-      return current === draft || current.startsWith(draft);
+      return current === draft || current.startsWith(draft) || current.endsWith(draft);
     }
     function applyFrame(frame, draft, current) {
       if (controller !== current) return false;
       if (!stillRelevant(draft)) return false;
+      const live = lastDraft.trimEnd();
       const line = frame.split("\n").find((candidate) => candidate.startsWith("data: "));
       if (line === void 0) return true;
       let payload;
@@ -262,11 +277,11 @@ ${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
         return true;
       }
       if (typeof payload?.text === "string") {
-        prediction = cleanPrediction(payload.text, draft, { maxPrediction });
+        prediction = cleanPrediction(payload.text, live, { maxPrediction });
         emit();
       }
       if (typeof payload?.prediction === "string") {
-        prediction = fitToLimit(payload.prediction, maxPrediction);
+        prediction = cleanPrediction(payload.prediction, live, { maxPrediction });
         emit();
       }
       return true;
@@ -283,8 +298,7 @@ ${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
         while (cut > -1) {
           const frame = buffer.slice(0, cut);
           buffer = buffer.slice(cut + 2);
-          applyFrame(frame, draft, current);
-          if (controller !== current) {
+          if (!applyFrame(frame, draft, current)) {
             void reader.cancel().catch(() => {
             });
             return;
@@ -325,8 +339,8 @@ ${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
         const trimmed = raw.trimEnd();
         const sending = phase === "submitting" || phase === "sending";
         if (trimmed === "" && sending && lastDraft.trim().length >= 8) {
-          const finished = lastDraft.trim().slice(0, LIMITS.historyChars);
-          history = [...history, finished].slice(-LIMITS.historyMessages);
+          const finished = lastDraft.trim().slice(0, historyChars);
+          history = historyMax === 0 ? [] : [...history, finished].slice(-historyMax);
         }
         lastDraft = raw;
         if (trimmed !== draftAtRequest) {
@@ -770,6 +784,10 @@ ${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
         };
         const schedule = () => {
           if (scheduled) return;
+          if (card !== null && card.isConnected) {
+            const hosted = hostRef.current === null ? null : hostRef.current.closest("[data-composer-card]");
+            if (hosted === null || hosted === card) return;
+          }
           scheduled = true;
           const run = () => {
             scheduled = false;
@@ -1005,7 +1023,9 @@ ${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
       return String(text).split("\n").map((line) => line.trim()).filter((line) => line !== "");
     }
     if (field.kind === "number") {
-      const number = Number(text);
+      const trimmed = String(text).trim();
+      if (trimmed === "") return void 0;
+      const number = Number(trimmed);
       return Number.isFinite(number) ? number : void 0;
     }
     return String(text);
@@ -1081,7 +1101,12 @@ ${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
       const [notice, setNotice] = useState(null);
       useEffect(() => {
         if (!service) return void 0;
-        const form = service.get(entryId);
+        let form;
+        try {
+          form = service.get(entryId);
+        } catch {
+          return void 0;
+        }
         const sync = () => setSnapshot(form.getSnapshot());
         sync();
         return form.subscribe(sync);
@@ -1100,7 +1125,9 @@ ${PRIMARY_BREAKS}`, SECONDARY_BREAKS]) {
             return { op: "set", path: [key], value: value2 };
           });
           const ok = ops.length === 0 ? true : await form.mutate(ops, snapshot?.revision);
-          setNotice(ok ? { kind: "ok", text: "\u5DF2\u4FDD\u5B58\uFF0C\u9A6C\u4E0A\u751F\u6548\uFF0C\u4E0D\u7528\u91CD\u542F\u3002" } : { kind: "error", text: "\u4FDD\u5B58\u88AB\u62D2\u7EDD\uFF0C\u8BF7\u91CD\u8BD5\u3002" });
+          setNotice(
+            ok ? { kind: "ok", text: ops.length === 0 ? "\u6CA1\u6709\u53EF\u4FDD\u5B58\u7684\u6539\u52A8\u3002" : "\u5DF2\u4FDD\u5B58\uFF0C\u9A6C\u4E0A\u751F\u6548\uFF0C\u4E0D\u7528\u91CD\u542F\u3002" } : { kind: "error", text: "\u4FDD\u5B58\u88AB\u62D2\u7EDD\uFF0C\u8BF7\u91CD\u8BD5\u3002" }
+          );
           if (ok) setEdits({});
         } catch (error) {
           setNotice({ kind: "error", text: String(error?.message ?? error) });

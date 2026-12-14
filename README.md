@@ -110,7 +110,7 @@ curl -s -X POST http://127.0.0.1:2616/dsh-telepathy/predict \
 | `conversationMessageChars` | `400` | 每条会话最多多少字 |
 | `minDraftChars` | `4` | 少于几个字不预测 |
 | `maxDraftChars` | `4000` | 草稿超过多少字只取末尾 |
-| `maxPredictionChars` | `120` | 续写最多显示多少字 |
+| `maxPredictionChars` | `400` | 续写最多显示多少字 |
 | `historyMessages` | `3` | 本页刚说完的句子记几条 |
 | `historyChars` | `200` | 每句最多多少字 |
 | `callTimeoutMs` | `12000` | 一次模型调用多久没结果就放弃 |

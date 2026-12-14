@@ -1,6 +1,6 @@
 # 验证记录
 
-本文件只记实机跑过的结果，不记计划。记录时间 2026-12-09 15:36（基线 2026-12-05 12:40），对应 `dsh-telepathy` 0.1.3。
+本文件只记实机跑过的结果，不记计划。记录时间 2026-12-14 22:55（基线 2026-12-09 15:36），对应 `dsh-telepathy` 0.1.4；第 1 节是 0.1.4 的本机实测，第 2–5 节的实机探针仍是 0.1.3 的记录，0.1.4 没有重跑。
 
 运行环境：
 
@@ -13,11 +13,11 @@
 
 ```
 node scripts/build.mjs
-  dist\host\index.js   52.5kb
-  dist\client\client.js 46.3kb
+  dist\host\index.js   55.0kb
+  dist\client\client.js 47.4kb
 
 node --test --experimental-test-isolation=none 'test/*.test.js'
-  pass 121  fail 0
+  pass 132  fail 0
 ```
 
 覆盖：双端契约与续写清洗（`protocol`）、草稿看门与气泡渲染（`render`）、上下文读取与截断（`context`、`history`）、按来源过滤注入（`context`）、记忆读取四形态（`memory-sources`、`sqlite`）、配置与热配置（`config`、`hot-config`）、路由与状态（`route`、`status`）、客户端 store/按键/设置页（`store`、`keys`、`settings`）、bundle 入口（`bundle`）、提示词结构与来源标签（`predict`）。
@@ -61,7 +61,7 @@ node --test --experimental-test-isolation=none 'test/*.test.js'
 {"count":3,"md":true,"jsonl":true,"sqlite":true,"sample":["[work_fact] 项目每周五发版","[memory] 用户偏好先看结论，再看细节","[work_artifact] 状态胶囊在输入框卡片内页眉"]}
 ```
 
-对应单测在 `test/memory-sources.test.js` 与 `test/sqlite.test.js`（普通 Markdown、目录作类型、JSONL、两种 SQLite、`retired` 与 README 不读、缺目录容错），含在全量 121 条里。
+对应单测在 `test/memory-sources.test.js` 与 `test/sqlite.test.js`（普通 Markdown、目录作类型、JSONL、两种 SQLite、`retired` 与 README 不读、缺目录容错），含在全量 132 条里。
 
 ## 4b. 插件自身的事实也进了提示词
 

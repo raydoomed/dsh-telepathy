@@ -6,13 +6,6 @@ import { LIMITS, ROUTES, cleanPrediction, clipDraft, normalizeHistory, normalize
 import { readJson, writeJson } from './http.js'
 
 /**
- * When this copy of the host code started running. A reinstall loads a new
- * instance, so this stamp changes; it is reported on /status so a page that
- * needs to tell "same host" from "reloaded host" has something to compare.
- */
-const HOST_BOOT = String(Date.now())
-
-/**
  * Evaluation hook: only a `debug:true` request may replace the memory lines, so
  * the shipping path always reads memory from disk.
  * @param {object} body
@@ -23,9 +16,29 @@ function memoryOverride(body) {
 }
 
 /**
+ * Diagnostics bodies are best effort: a malformed or oversized one must not
+ * reject the route, which has no result to report it in.
+ * @param {object} req
+ */
+async function readJsonSafe(req) {
+  try {
+    return await readJson(req)
+  } catch {
+    return {}
+  }
+}
+
+/**
  * @param {{ name: string, version: string, config?: object, runner: import('./predictor.js').PredictionRunner, sessions?: { list?: () => Array<{ id?: string }> }, mounts: Array<object>, diagnostics: Array<object> }} state
  */
 export function createRoutes(state) {
+  /**
+   * When this route table was built. A reinstall or a reload builds a new one,
+   * so the stamp changes; /status reports it so a page can tell "same host"
+   * from "reloaded host". It lives here, not at module scope, because a module
+   * stays cached across reloads and the old stamp would survive them.
+   */
+  const hostBoot = String(Date.now())
   return [
     /** Liveness, the model route in use, and whether a client entry ever mounted. */
     {
@@ -46,12 +59,18 @@ export function createRoutes(state) {
         } catch {
           memoryLines = 0
         }
+        // No agent model configured (fresh install, provider removed): the
+        // chip only needs `null`, never an invented "unknown/unknown".
+        const model =
+          route && route.provider !== 'unknown' && route.model !== 'unknown'
+            ? { provider: route.provider, model: route.model }
+            : null
         writeJson(res, 200, {
           ok: true,
           plugin: state.name,
           version: state.version,
-          hostBoot: HOST_BOOT,
-          model: route === undefined ? null : { provider: route.provider, model: route.model },
+          hostBoot,
+          model,
           pinnedModel: typeof state.config?.model === 'string' ? state.config.model : null,
           memoryLines,
           /** What the composer needs to behave like this config: the client reads it once per mount. */
@@ -59,6 +78,8 @@ export function createRoutes(state) {
             debounceMs: state.config?.debounceMs,
             minDraftChars: state.config?.minDraftChars,
             maxPredictionChars: state.config?.maxPredictionChars,
+            historyMessages: state.config?.historyMessages,
+            historyChars: state.config?.historyChars,
           },
           clientMounts: state.mounts.length,
           lastMount: state.mounts.at(-1) ?? null,
@@ -74,7 +95,7 @@ export function createRoutes(state) {
       path: ROUTES.diag,
       handler: async (req, res) => {
         if (req.method === 'POST') {
-          const body = await readJson(req)
+          const body = await readJsonSafe(req)
           state.diagnostics.push({ at: Date.now(), ...(body && typeof body === 'object' ? body : {}) })
           if (state.diagnostics.length > 40) state.diagnostics.splice(0, state.diagnostics.length - 40)
           writeJson(res, 200, { ok: true, count: state.diagnostics.length })
@@ -89,7 +110,7 @@ export function createRoutes(state) {
       kind: 'exact',
       path: ROUTES.ping,
       handler: async (req, res) => {
-        const body = await readJson(req)
+        const body = await readJsonSafe(req)
         state.mounts.push({
           at: Date.now(),
           sessionId: typeof body?.sessionId === 'string' ? body.sessionId : null,
@@ -118,7 +139,10 @@ export function createRoutes(state) {
             draft,
             sessionId: typeof body?.sessionId === 'string' ? body.sessionId : undefined,
             model: normalizeModel(body?.model),
-            history: normalizeHistory(body?.history),
+            history: normalizeHistory(body?.history, {
+              max: state.config?.historyMessages,
+              chars: state.config?.historyChars,
+            }),
             memory: memoryOverride(body),
             debug: body?.debug === true,
           })
@@ -138,12 +162,22 @@ export function createRoutes(state) {
       kind: 'exact',
       path: ROUTES.stream,
       handler: async (req, res) => {
-        res.writeHead(200, {
-          'content-type': 'text/event-stream; charset=utf-8',
-          'cache-control': 'no-cache, no-transform',
-          connection: 'keep-alive',
-          'x-accel-buffering': 'no',
-        })
+        try {
+          res.writeHead(200, {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-cache, no-transform',
+            connection: 'keep-alive',
+            'x-accel-buffering': 'no',
+          })
+        } catch {
+          // The client is already gone; there is no stream to write.
+          return
+        }
+        // The browser aborts the fetch whenever the draft moves on. Without
+        // this the model call keeps running for a client that is already gone.
+        const abort = new AbortController()
+        const onClose = () => abort.abort()
+        res.on?.('close', onClose)
         let open = true
         const send = (event, data) => {
           if (!open) return
@@ -180,15 +214,20 @@ export function createRoutes(state) {
             draft,
             sessionId: typeof body?.sessionId === 'string' ? body.sessionId : undefined,
             model: normalizeModel(body?.model),
-            history: normalizeHistory(body?.history),
+            history: normalizeHistory(body?.history, {
+              max: state.config?.historyMessages,
+              chars: state.config?.historyChars,
+            }),
             memory: memoryOverride(body),
             onDelta,
+            signal: abort.signal,
           })
           if (pending !== '') send('delta', { text: pending })
           send('done', result)
         } catch (error) {
           send('done', { prediction: '', ms: 0, error: String(error?.message ?? error) })
         } finally {
+          res.off?.('close', onClose)
           open = false
           try {
             res.end()

@@ -90,7 +90,11 @@ function fromInputValue(field, text) {
       .filter((line) => line !== '')
   }
   if (field.kind === 'number') {
-    const number = Number(text)
+    // An empty box means "not set", not zero: zero is a real value for
+    // maxTokens and temperature.
+    const trimmed = String(text).trim()
+    if (trimmed === '') return undefined
+    const number = Number(trimmed)
     return Number.isFinite(number) ? number : undefined
   }
   return String(text)
@@ -176,7 +180,14 @@ export function createSettingsPage(React, configForms) {
 
     useEffect(() => {
       if (!service) return undefined
-      const form = service.get(entryId)
+      let form
+      try {
+        form = service.get(entryId)
+      } catch {
+        // Same tolerance as the initial read: a host without this entry is a
+        // status message, not a crashed settings page.
+        return undefined
+      }
       const sync = () => setSnapshot(form.getSnapshot())
       sync()
       return form.subscribe(sync)
@@ -201,7 +212,11 @@ export function createSettingsPage(React, configForms) {
             return { op: 'set', path: [key], value }
           })
         const ok = ops.length === 0 ? true : await form.mutate(ops, snapshot?.revision)
-        setNotice(ok ? { kind: 'ok', text: '已保存，马上生效，不用重启。' } : { kind: 'error', text: '保存被拒绝，请重试。' })
+        setNotice(
+          ok
+            ? { kind: 'ok', text: ops.length === 0 ? '没有可保存的改动。' : '已保存，马上生效，不用重启。' }
+            : { kind: 'error', text: '保存被拒绝，请重试。' },
+        )
         if (ok) setEdits({})
       } catch (error) {
         setNotice({ kind: 'error', text: String(error?.message ?? error) })

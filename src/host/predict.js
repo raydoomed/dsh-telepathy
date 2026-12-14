@@ -14,8 +14,8 @@ export { buildMessages }
 const PROMPT_LINES = [
   '你了解这个人：他的记忆、他手头的事、你们这段对话。',
   '他在输入框里有一句话，还没说完。',
-  '判断他真正想表达什么，把那个意思写成这句话后面的文字：他要说的事、要提的需要、要做的决定，不是你的回答、解释或评论。',
-  '只写缺的那部分文字，不复述他已经写过的，不加引号、不解释。这句话已经完整，就什么都不输出。',
+  '判断他真正想表达什么，把那个意思写成这句话后面的文字：他要说的事、要提的需要、要做的决定，不是你的回答、解释或评论。他写的是问句时也不要回答它，只续写他接下来会打的字（补充的条件、追问的原因、要贴的报错）。',
+  '只写缺的那部分文字，不复述他已经写过的，不加引号、不解释，最多 __MAX_PREDICTION__ 字。这句话已经完整，就什么都不输出。',
 ]
 
 /** The rules above with the configured length limit baked in. */
@@ -31,9 +31,6 @@ const MEMORY_PROMPT_LEAD = '你对这个人的了解：'
 
 /** The feature's own numbers, so a question about the plugin has an answer. */
 const FACTS_PROMPT_LEAD = '这个插件自己的参数：'
-
-export const PROFILE_PROMPT_LEAD = MEMORY_PROMPT_LEAD
-
 
 /** Prompt for this attempt: who they are, what they said before, and the line. */
 export function buildSystemPrompt({ history = [], facts = [], conversation = [], memory = [], maxPrediction = LIMITS.maxPrediction } = {}) {
@@ -104,12 +101,18 @@ export async function streamPrediction(call, draft, signal, parts = {}, onDelta,
   const controller = new AbortController()
   const onAbort = () => controller.abort()
   signal?.addEventListener('abort', onAbort, { once: true })
+  // A listener added to an already-aborted signal never fires.
+  if (signal?.aborted) controller.abort()
 
   let timer = null
   const expired = new Promise((_, reject) => {
     timer = setTimeout(() => {
       controller.abort()
-      reject(new Error(`no answer within ${timeoutMs} ms`))
+      const error = new Error(`no answer within ${timeoutMs} ms`)
+      // A deadline is a final answer, not a provider failure: the caller must
+      // not spend another effort level's deadline on it (see isAbort).
+      error.name = 'TimeoutError'
+      reject(error)
     }, timeoutMs)
   })
 

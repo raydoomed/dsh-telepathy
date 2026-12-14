@@ -39,114 +39,6 @@ function parseQuota(text) {
   return slots.length > 0 ? slots : [...MEMORY_QUOTA];
 }
 
-// src/host/config.js
-var DEFAULT_CONFIG = {
-  /** `provider/model`; empty means "the model the user configured in DSH". */
-  model: "",
-  /** Override the memory database path; empty means the conventional one. */
-  memoryDb: "",
-  /** Extra memory files or directories to read on top of the discovered ones. */
-  memoryPaths: [],
-  /** How many memory lines reach the prompt. */
-  memoryLimit: 12,
-  /** One memory line is one sentence of this length. */
-  memoryLineChars: 200,
-  /** How long the parsed memory pool is reused. */
-  memoryCacheMs: 6e4,
-  /** Type quota, `type:lines` pairs separated by commas (see lexicon.js). */
-  quota: DEFAULT_QUOTA,
-  /** Recent messages of the live session that steer the continuation. */
-  conversationMessages: 6,
-  /** How much of one conversation message is kept. */
-  conversationMessageChars: 400,
-  /** Drafts shorter than this never reach the model. */
-  minDraftChars: 4,
-  /** A pasted draft is clipped to its tail of this length. */
-  maxDraftChars: 4e3,
-  /** A hint longer than this is not a hint. */
-  maxPredictionChars: 120,
-  /** Earlier sentences the client saw the user finish on this page. */
-  historyMessages: 3,
-  /** How much of one earlier sentence is kept. */
-  historyChars: 200,
-  /** One completion attempt never runs longer than this. */
-  callTimeoutMs: 12e3,
-  /** 0 means: derive it from maxPredictionChars, so nobody has to convert tokens by hand. */
-  maxTokens: 0,
-  /** Sampling temperature for the continuation. */
-  temperature: 0.7,
-  /** Debounce before the client asks the host, in milliseconds. */
-  debounceMs: 2e3
-};
-var Config = z.object({
-  model: z.string().default(DEFAULT_CONFIG.model).description("provider/model\uFF1B\u7559\u7A7A\u5219\u4F7F\u7528 DSH \u5F53\u524D\u914D\u7F6E\u7684\u6A21\u578B").volatile(),
-  memoryDb: z.string().default(DEFAULT_CONFIG.memoryDb).description("\u8BB0\u5FC6\u5E93\u8DEF\u5F84\u8986\u76D6\uFF1B\u7559\u7A7A\u8BFB\u53D6 ~/.dsh/memory/memory.db").volatile(),
-  memoryPaths: z.array(z.string()).default([...DEFAULT_CONFIG.memoryPaths]).description("\u989D\u5916\u8BB0\u5FC6\u6587\u4EF6\u6216\u76EE\u5F55").volatile(),
-  memoryLimit: z.number().default(DEFAULT_CONFIG.memoryLimit).description("\u9001\u8FDB\u63D0\u793A\u8BCD\u7684\u8BB0\u5FC6\u884C\u6570").volatile(),
-  memoryLineChars: z.number().default(DEFAULT_CONFIG.memoryLineChars).description("\u5355\u6761\u8BB0\u5FC6\u4FDD\u7559\u7684\u5B57\u6570").volatile(),
-  memoryCacheMs: z.number().default(DEFAULT_CONFIG.memoryCacheMs).description("\u8BB0\u5FC6\u6C60\u7F13\u5B58\u6BEB\u79D2\u6570").volatile(),
-  quota: z.string().default(DEFAULT_CONFIG.quota).description("\u8BB0\u5FC6\u7C7B\u578B\u914D\u989D\uFF0C\u5982 persona1,episodic2").volatile(),
-  conversationMessages: z.number().default(DEFAULT_CONFIG.conversationMessages).description("\u6700\u8FD1\u4F1A\u8BDD\u6D88\u606F\u6761\u6570").volatile(),
-  conversationMessageChars: z.number().default(DEFAULT_CONFIG.conversationMessageChars).description("\u5355\u6761\u4F1A\u8BDD\u6D88\u606F\u4FDD\u7559\u7684\u5B57\u6570").volatile(),
-  minDraftChars: z.number().default(DEFAULT_CONFIG.minDraftChars).description("\u5C11\u4E8E\u6B64\u5B57\u6570\u7684\u8349\u7A3F\u4E0D\u9884\u6D4B").volatile(),
-  maxDraftChars: z.number().default(DEFAULT_CONFIG.maxDraftChars).description("\u8349\u7A3F\u8D85\u8FC7\u6B64\u957F\u5EA6\u53EA\u53D6\u5C3E\u90E8").volatile(),
-  maxPredictionChars: z.number().default(DEFAULT_CONFIG.maxPredictionChars).description("\u7EED\u5199\u6700\u591A\u5B57\u6570").volatile(),
-  historyMessages: z.number().default(DEFAULT_CONFIG.historyMessages).description("\u672C\u9875\u6700\u8FD1\u8BF4\u5B8C\u7684\u53E5\u5B50\u6761\u6570").volatile(),
-  historyChars: z.number().default(DEFAULT_CONFIG.historyChars).description("\u5355\u53E5\u53C2\u8003\u4FDD\u7559\u7684\u5B57\u6570").volatile(),
-  callTimeoutMs: z.number().default(DEFAULT_CONFIG.callTimeoutMs).description("\u5355\u6B21\u9884\u6D4B\u8D85\u65F6\u6BEB\u79D2\u6570").volatile(),
-  maxTokens: z.number().default(DEFAULT_CONFIG.maxTokens).description("\u6A21\u578B\u5355\u6B21\u751F\u6210\u7684 token \u4E0A\u9650\uFF1B0 = \u6309\u7EED\u5199\u5B57\u6570\u81EA\u52A8\u4F30\u7B97").volatile(),
-  temperature: z.number().default(DEFAULT_CONFIG.temperature).description("\u91C7\u6837\u6E29\u5EA6").volatile(),
-  debounceMs: z.number().default(DEFAULT_CONFIG.debounceMs).description("\u8F93\u5165\u9632\u6296\u6BEB\u79D2\u6570\uFF08\u6700\u4F4E 1000\uFF0C\u65E7\u7684\u66F4\u5C0F\u503C\u4F1A\u88AB\u62AC\u5230 1000\uFF09").volatile()
-});
-function unwrap(value) {
-  return value !== null && typeof value === "object" && typeof value.get === "function" ? value.get() : value;
-}
-function finiteNumber(value, fallback, { min = 0 } = {}) {
-  const number = Number(unwrap(value));
-  return Number.isFinite(number) && number >= min ? number : fallback;
-}
-function resolveConfig(config) {
-  const source2 = config && typeof config === "object" ? config : {};
-  const pick = (key) => Object.prototype.hasOwnProperty.call(source2, key) ? unwrap(source2[key]) : void 0;
-  const paths = pick("memoryPaths");
-  const model = pick("model");
-  const memoryDb = pick("memoryDb");
-  const quota = pick("quota");
-  return {
-    model: typeof model === "string" ? model : DEFAULT_CONFIG.model,
-    memoryDb: typeof memoryDb === "string" ? memoryDb : DEFAULT_CONFIG.memoryDb,
-    memoryPaths: Array.isArray(paths) ? paths.filter((path) => typeof path === "string" && path !== "") : [],
-    memoryLimit: Math.trunc(finiteNumber(pick("memoryLimit"), DEFAULT_CONFIG.memoryLimit, { min: 1 })),
-    memoryLineChars: Math.trunc(finiteNumber(pick("memoryLineChars"), DEFAULT_CONFIG.memoryLineChars, { min: 20 })),
-    memoryCacheMs: Math.trunc(finiteNumber(pick("memoryCacheMs"), DEFAULT_CONFIG.memoryCacheMs, { min: 0 })),
-    quota: parseQuota(typeof quota === "string" ? quota : DEFAULT_CONFIG.quota),
-    conversationMessages: Math.trunc(
-      finiteNumber(pick("conversationMessages"), DEFAULT_CONFIG.conversationMessages, { min: 0 })
-    ),
-    conversationMessageChars: Math.trunc(
-      finiteNumber(pick("conversationMessageChars"), DEFAULT_CONFIG.conversationMessageChars, { min: 20 })
-    ),
-    minDraftChars: Math.trunc(finiteNumber(pick("minDraftChars"), DEFAULT_CONFIG.minDraftChars, { min: 1 })),
-    maxDraftChars: Math.trunc(finiteNumber(pick("maxDraftChars"), DEFAULT_CONFIG.maxDraftChars, { min: 20 })),
-    maxPredictionChars: Math.trunc(
-      finiteNumber(pick("maxPredictionChars"), DEFAULT_CONFIG.maxPredictionChars, { min: 8 })
-    ),
-    historyMessages: Math.trunc(finiteNumber(pick("historyMessages"), DEFAULT_CONFIG.historyMessages, { min: 0 })),
-    historyChars: Math.trunc(finiteNumber(pick("historyChars"), DEFAULT_CONFIG.historyChars, { min: 20 })),
-    callTimeoutMs: Math.trunc(finiteNumber(pick("callTimeoutMs"), DEFAULT_CONFIG.callTimeoutMs, { min: 500 })),
-    maxTokens: Math.trunc(finiteNumber(pick("maxTokens"), DEFAULT_CONFIG.maxTokens, { min: 0 })),
-    temperature: finiteNumber(pick("temperature"), DEFAULT_CONFIG.temperature, { min: 0 }),
-    // Old patches may still say 280: lift them instead of rejecting the boot.
-    debounceMs: Math.max(1e3, Math.trunc(finiteNumber(pick("debounceMs"), DEFAULT_CONFIG.debounceMs, { min: 0 })))
-  };
-}
-
-// src/host/context.js
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
-
 // src/shared/protocol.js
 var PREFIX = "/dsh-telepathy";
 var ROUTES = {
@@ -162,13 +54,15 @@ var LIMITS = {
   /** Longer drafts are clipped; the tail is what a continuation depends on. */
   maxDraft: 4e3,
   /** A hint longer than this is not a hint. */
-  maxPrediction: 120,
+  maxPrediction: 400,
   /** A single completion attempt never runs longer than this. */
   callTimeoutMs: 12e3,
   /** How many earlier messages steer the continuation. */
   historyMessages: 3,
   /** How much of one earlier message is kept. */
-  historyChars: 200
+  historyChars: 200,
+  /** Largest request body the routes accept, in bytes. */
+  bodyBytes: 256 * 1024
 };
 function clipDraft(value, options = {}) {
   const resolved = typeof options === "number" ? { maxDraft: options } : options;
@@ -297,7 +191,116 @@ function normalizeHistory(value, { max = LIMITS.historyMessages, chars = LIMITS.
   return kept;
 }
 
+// src/host/config.js
+var DEFAULT_CONFIG = {
+  /** `provider/model`; empty means "the model the user configured in DSH". */
+  model: "",
+  /** Override the memory database path; empty means the conventional one. */
+  memoryDb: "",
+  /** Extra memory files or directories to read on top of the discovered ones. */
+  memoryPaths: [],
+  /** How many memory lines reach the prompt. */
+  memoryLimit: 12,
+  /** One memory line is one sentence of this length. */
+  memoryLineChars: 200,
+  /** How long the parsed memory pool is reused. */
+  memoryCacheMs: 6e4,
+  /** Type quota, `type:lines` pairs separated by commas (see lexicon.js). */
+  quota: DEFAULT_QUOTA,
+  /** Recent messages of the live session that steer the continuation. */
+  conversationMessages: 6,
+  /** How much of one conversation message is kept. */
+  conversationMessageChars: 400,
+  /** Drafts shorter than this never reach the model. */
+  minDraftChars: LIMITS.minDraft,
+  /** A pasted draft is clipped to its tail of this length. */
+  maxDraftChars: LIMITS.maxDraft,
+  /** A hint longer than this is not a hint. */
+  maxPredictionChars: LIMITS.maxPrediction,
+  /** Earlier sentences the client saw the user finish on this page. */
+  historyMessages: LIMITS.historyMessages,
+  /** How much of one earlier sentence is kept. */
+  historyChars: LIMITS.historyChars,
+  /** One completion attempt never runs longer than this. */
+  callTimeoutMs: LIMITS.callTimeoutMs,
+  /** 0 means: derive it from maxPredictionChars, so nobody has to convert tokens by hand. */
+  maxTokens: 0,
+  /** Sampling temperature for the continuation. */
+  temperature: 0.7,
+  /** Debounce before the client asks the host, in milliseconds. */
+  debounceMs: 2e3
+};
+var Config = z.object({
+  model: z.string().default(DEFAULT_CONFIG.model).description("provider/model\uFF1B\u7559\u7A7A\u5219\u4F7F\u7528 DSH \u5F53\u524D\u914D\u7F6E\u7684\u6A21\u578B").volatile(),
+  memoryDb: z.string().default(DEFAULT_CONFIG.memoryDb).description("\u8BB0\u5FC6\u5E93\u8DEF\u5F84\u8986\u76D6\uFF1B\u7559\u7A7A\u8BFB\u53D6 ~/.dsh/memory/memory.db").volatile(),
+  memoryPaths: z.array(z.string()).default([...DEFAULT_CONFIG.memoryPaths]).description("\u989D\u5916\u8BB0\u5FC6\u6587\u4EF6\u6216\u76EE\u5F55").volatile(),
+  memoryLimit: z.number().default(DEFAULT_CONFIG.memoryLimit).description("\u9001\u8FDB\u63D0\u793A\u8BCD\u7684\u8BB0\u5FC6\u884C\u6570").volatile(),
+  memoryLineChars: z.number().default(DEFAULT_CONFIG.memoryLineChars).description("\u5355\u6761\u8BB0\u5FC6\u4FDD\u7559\u7684\u5B57\u6570").volatile(),
+  memoryCacheMs: z.number().default(DEFAULT_CONFIG.memoryCacheMs).description("\u8BB0\u5FC6\u6C60\u7F13\u5B58\u6BEB\u79D2\u6570").volatile(),
+  quota: z.string().default(DEFAULT_CONFIG.quota).description("\u8BB0\u5FC6\u7C7B\u578B\u914D\u989D\uFF0C\u5982 persona1,episodic2").volatile(),
+  conversationMessages: z.number().default(DEFAULT_CONFIG.conversationMessages).description("\u6700\u8FD1\u4F1A\u8BDD\u6D88\u606F\u6761\u6570").volatile(),
+  conversationMessageChars: z.number().default(DEFAULT_CONFIG.conversationMessageChars).description("\u5355\u6761\u4F1A\u8BDD\u6D88\u606F\u4FDD\u7559\u7684\u5B57\u6570").volatile(),
+  minDraftChars: z.number().default(DEFAULT_CONFIG.minDraftChars).description("\u5C11\u4E8E\u6B64\u5B57\u6570\u7684\u8349\u7A3F\u4E0D\u9884\u6D4B").volatile(),
+  maxDraftChars: z.number().default(DEFAULT_CONFIG.maxDraftChars).description("\u8349\u7A3F\u8D85\u8FC7\u6B64\u957F\u5EA6\u53EA\u53D6\u5C3E\u90E8").volatile(),
+  maxPredictionChars: z.number().default(DEFAULT_CONFIG.maxPredictionChars).description("\u7EED\u5199\u6700\u591A\u5B57\u6570").volatile(),
+  historyMessages: z.number().default(DEFAULT_CONFIG.historyMessages).description("\u672C\u9875\u6700\u8FD1\u8BF4\u5B8C\u7684\u53E5\u5B50\u6761\u6570").volatile(),
+  historyChars: z.number().default(DEFAULT_CONFIG.historyChars).description("\u5355\u53E5\u53C2\u8003\u4FDD\u7559\u7684\u5B57\u6570").volatile(),
+  callTimeoutMs: z.number().default(DEFAULT_CONFIG.callTimeoutMs).description("\u5355\u6B21\u9884\u6D4B\u8D85\u65F6\u6BEB\u79D2\u6570").volatile(),
+  maxTokens: z.number().default(DEFAULT_CONFIG.maxTokens).description("\u6A21\u578B\u5355\u6B21\u751F\u6210\u7684 token \u4E0A\u9650\uFF1B0 = \u6309\u7EED\u5199\u5B57\u6570\u81EA\u52A8\u4F30\u7B97").volatile(),
+  temperature: z.number().default(DEFAULT_CONFIG.temperature).description("\u91C7\u6837\u6E29\u5EA6").volatile(),
+  debounceMs: z.number().default(DEFAULT_CONFIG.debounceMs).description("\u8F93\u5165\u9632\u6296\u6BEB\u79D2\u6570\uFF08\u6700\u4F4E 1000\uFF0C\u65E7\u7684\u66F4\u5C0F\u503C\u4F1A\u88AB\u62AC\u5230 1000\uFF09").volatile()
+});
+function unwrap(value) {
+  return value !== null && typeof value === "object" && typeof value.get === "function" ? value.get() : value;
+}
+function finiteNumber(value, fallback, { min = 0, max = Number.POSITIVE_INFINITY } = {}) {
+  const number = Number(unwrap(value));
+  return Number.isFinite(number) && number >= min && number <= max ? number : fallback;
+}
+function resolveConfig(config) {
+  const source2 = config && typeof config === "object" ? config : {};
+  const pick = (key) => Object.prototype.hasOwnProperty.call(source2, key) ? unwrap(source2[key]) : void 0;
+  const paths = pick("memoryPaths");
+  const model = pick("model");
+  const memoryDb = pick("memoryDb");
+  const quota = pick("quota");
+  return {
+    model: typeof model === "string" ? model : DEFAULT_CONFIG.model,
+    memoryDb: typeof memoryDb === "string" ? memoryDb : DEFAULT_CONFIG.memoryDb,
+    memoryPaths: Array.isArray(paths) ? paths.filter((path) => typeof path === "string" && path !== "") : [],
+    memoryLimit: Math.trunc(finiteNumber(pick("memoryLimit"), DEFAULT_CONFIG.memoryLimit, { min: 1, max: 200 })),
+    memoryLineChars: Math.trunc(finiteNumber(pick("memoryLineChars"), DEFAULT_CONFIG.memoryLineChars, { min: 20, max: 2e3 })),
+    memoryCacheMs: Math.trunc(finiteNumber(pick("memoryCacheMs"), DEFAULT_CONFIG.memoryCacheMs, { min: 0, max: 36e5 })),
+    quota: parseQuota(typeof quota === "string" ? quota : DEFAULT_CONFIG.quota),
+    conversationMessages: Math.trunc(
+      finiteNumber(pick("conversationMessages"), DEFAULT_CONFIG.conversationMessages, { min: 0, max: 100 })
+    ),
+    conversationMessageChars: Math.trunc(
+      finiteNumber(pick("conversationMessageChars"), DEFAULT_CONFIG.conversationMessageChars, { min: 20, max: 4e3 })
+    ),
+    minDraftChars: Math.trunc(finiteNumber(pick("minDraftChars"), DEFAULT_CONFIG.minDraftChars, { min: 1, max: 1e3 })),
+    maxDraftChars: Math.trunc(finiteNumber(pick("maxDraftChars"), DEFAULT_CONFIG.maxDraftChars, { min: 20, max: 1e5 })),
+    maxPredictionChars: Math.trunc(
+      finiteNumber(pick("maxPredictionChars"), DEFAULT_CONFIG.maxPredictionChars, { min: 8, max: 1e3 })
+    ),
+    historyMessages: Math.trunc(finiteNumber(pick("historyMessages"), DEFAULT_CONFIG.historyMessages, { min: 0, max: 50 })),
+    historyChars: Math.trunc(finiteNumber(pick("historyChars"), DEFAULT_CONFIG.historyChars, { min: 20, max: 2e3 })),
+    callTimeoutMs: Math.trunc(finiteNumber(pick("callTimeoutMs"), DEFAULT_CONFIG.callTimeoutMs, { min: 500, max: 12e4 })),
+    maxTokens: Math.trunc(finiteNumber(pick("maxTokens"), DEFAULT_CONFIG.maxTokens, { min: 0, max: 1e5 })),
+    temperature: finiteNumber(pick("temperature"), DEFAULT_CONFIG.temperature, { min: 0, max: 2 }),
+    // Old patches may still say 280: lift them instead of rejecting the boot.
+    debounceMs: Math.max(
+      1e3,
+      Math.trunc(finiteNumber(pick("debounceMs"), DEFAULT_CONFIG.debounceMs, { min: 0, max: 6e4 }))
+    )
+  };
+}
+
 // src/host/context.js
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import { basename, dirname, join } from "node:path";
 var CONTEXT_LIMITS = {
   messages: 6,
   messageChars: 400,
@@ -305,6 +308,19 @@ var CONTEXT_LIMITS = {
   memoryLineChars: 200,
   cacheMs: 6e4
 };
+var MEMORY_FILE_MAX_BYTES = 256 * 1024;
+var MEMORY_READ_MAX_BYTES = 4 * 1024 * 1024;
+function readMemoryText(file, budget) {
+  try {
+    const size = statSync(file).size;
+    if (size > MEMORY_FILE_MAX_BYTES || size > budget.left) return null;
+    const source2 = readFileSync(file, "utf8");
+    budget.left -= size;
+    return source2;
+  } catch {
+    return null;
+  }
+}
 var ENVELOPE_TAG = /^<([a-z][a-z0-9_-]*)\b[^>]*>[\s\S]*?<\/\1>/i;
 function stripEnvelope(text) {
   let out = text.trim();
@@ -523,18 +539,15 @@ function readMemoryFiles(roots, options = {}) {
   const maxChars = options.chars ?? CONTEXT_LIMITS.memoryLineChars;
   const records = [];
   const visited = /* @__PURE__ */ new Set();
+  const budget = { left: MEMORY_READ_MAX_BYTES };
   for (const root of roots) {
     for (const file of walkFiles(root.dir, root.depth)) {
       if (visited.has(file)) continue;
       visited.add(file);
       const name2 = basename(file);
       if (!file.endsWith(".md") || !looksLikeMemoryFile(file) || name2.startsWith("_") || /readme|changelog|license/i.test(name2)) continue;
-      let source2;
-      try {
-        source2 = readFileSync(file, "utf8");
-      } catch {
-        continue;
-      }
+      const source2 = readMemoryText(file, budget);
+      if (source2 === null) continue;
       const type = basename(dirname(file)).toLowerCase() || "memory";
       if (file.endsWith(".memory.md") || source2.startsWith("---")) {
         const record = parseRecord(source2);
@@ -562,16 +575,13 @@ function readMemoryJsonl(roots, options = {}) {
   const fields = ["text", "content", "body", "memory", "note", "value", "summary"];
   const records = [];
   const visited = /* @__PURE__ */ new Set();
+  const budget = { left: MEMORY_READ_MAX_BYTES };
   for (const root of roots) {
     for (const file of walkFiles(root.dir, root.depth)) {
       if (visited.has(file) || !file.endsWith(".jsonl")) continue;
       visited.add(file);
-      let source2;
-      try {
-        source2 = readFileSync(file, "utf8");
-      } catch {
-        continue;
-      }
+      const source2 = readMemoryText(file, budget);
+      if (source2 === null) continue;
       for (const line of source2.split("\n")) {
         const trimmed = line.trim();
         if (trimmed === "") continue;
@@ -626,11 +636,12 @@ function readMemory(rootDir = memoryRoot(), options = {}) {
   }
   const records = [];
   const seen = /* @__PURE__ */ new Map();
+  const budget = { left: MEMORY_READ_MAX_BYTES };
   const keyOf = (body) => body.replace(/[\s\p{P}\p{S}]+/gu, "").toLowerCase();
   const MERGE_PREFIX = 600;
   const add = (record) => {
     const key = keyOf(record.body);
-    const body = clipAtBoundary(record.body, maxChars, "head");
+    const body = record.body.length <= maxChars ? record.body : clipAtBoundary(record.body, maxChars - 1, "head");
     const hit = seen.get(key);
     if (hit !== void 0) {
       if (record.body.length > records[hit].body.length) records[hit] = { ...record, body };
@@ -668,8 +679,10 @@ function readMemory(rootDir = memoryRoot(), options = {}) {
     }
     for (const file of files) {
       if (!file.endsWith(".memory.md")) continue;
+      const source2 = readMemoryText(join(rootDir, type.name, file), budget);
+      if (source2 === null) continue;
       try {
-        const record = parseRecord(readFileSync(join(rootDir, type.name, file), "utf8"));
+        const record = parseRecord(source2);
         if (!record || record.meta.retired === "true") continue;
         add({ type: type.name, priority: scoreOf(record.meta.priority), body: record.body });
       } catch {
@@ -714,11 +727,19 @@ function readMemory(rootDir = memoryRoot(), options = {}) {
     taken.add(record);
     take(record);
   }
+  const leftTypes = /* @__PURE__ */ new Set();
   for (const record of records) {
-    if (picked.length >= limit) break;
     if (taken.has(record)) continue;
-    taken.add(record);
-    take(record);
+    leftTypes.add(record.type);
+    if (leftTypes.size > 1) break;
+  }
+  if (leftTypes.size <= 1) {
+    for (const record of records) {
+      if (picked.length >= limit) break;
+      if (taken.has(record)) continue;
+      taken.add(record);
+      take(record);
+    }
   }
   return picked.slice(0, limit);
 }
@@ -771,29 +792,42 @@ function readJson(req, limit = LIMITS.bodyBytes) {
   return new Promise((resolve, reject) => {
     const parts = [];
     let size = 0;
+    let settled = false;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
     req.on("data", (chunk) => {
+      if (settled) return;
       size += chunk.length;
       if (size > limit) {
-        reject(new Error("body too large"));
+        fail(new Error("body too large"));
         req.destroy();
         return;
       }
       parts.push(chunk);
     });
     req.on("end", () => {
+      if (settled) return;
+      settled = true;
       try {
         resolve(JSON.parse(Buffer.concat(parts).toString("utf8") || "{}"));
       } catch (error) {
         reject(error);
       }
     });
-    req.on("error", reject);
+    req.on("aborted", () => fail(new Error("request aborted")));
+    req.on("error", fail);
   });
 }
 function writeJson(res, status, payload) {
   const body = JSON.stringify(payload);
-  res.writeHead(status, { ...JSON_HEADERS, "content-length": Buffer.byteLength(body) });
-  res.end(body);
+  try {
+    res.writeHead(status, { ...JSON_HEADERS, "content-length": Buffer.byteLength(body) });
+    res.end(body);
+  } catch {
+  }
 }
 function ownRoute(ctx, route) {
   try {
@@ -809,8 +843,8 @@ import { clearTimeout, setTimeout } from "node:timers";
 var PROMPT_LINES = [
   "\u4F60\u4E86\u89E3\u8FD9\u4E2A\u4EBA\uFF1A\u4ED6\u7684\u8BB0\u5FC6\u3001\u4ED6\u624B\u5934\u7684\u4E8B\u3001\u4F60\u4EEC\u8FD9\u6BB5\u5BF9\u8BDD\u3002",
   "\u4ED6\u5728\u8F93\u5165\u6846\u91CC\u6709\u4E00\u53E5\u8BDD\uFF0C\u8FD8\u6CA1\u8BF4\u5B8C\u3002",
-  "\u5224\u65AD\u4ED6\u771F\u6B63\u60F3\u8868\u8FBE\u4EC0\u4E48\uFF0C\u628A\u90A3\u4E2A\u610F\u601D\u5199\u6210\u8FD9\u53E5\u8BDD\u540E\u9762\u7684\u6587\u5B57\uFF1A\u4ED6\u8981\u8BF4\u7684\u4E8B\u3001\u8981\u63D0\u7684\u9700\u8981\u3001\u8981\u505A\u7684\u51B3\u5B9A\uFF0C\u4E0D\u662F\u4F60\u7684\u56DE\u7B54\u3001\u89E3\u91CA\u6216\u8BC4\u8BBA\u3002",
-  "\u53EA\u5199\u7F3A\u7684\u90A3\u90E8\u5206\u6587\u5B57\uFF0C\u4E0D\u590D\u8FF0\u4ED6\u5DF2\u7ECF\u5199\u8FC7\u7684\uFF0C\u4E0D\u52A0\u5F15\u53F7\u3001\u4E0D\u89E3\u91CA\u3002\u8FD9\u53E5\u8BDD\u5DF2\u7ECF\u5B8C\u6574\uFF0C\u5C31\u4EC0\u4E48\u90FD\u4E0D\u8F93\u51FA\u3002"
+  "\u5224\u65AD\u4ED6\u771F\u6B63\u60F3\u8868\u8FBE\u4EC0\u4E48\uFF0C\u628A\u90A3\u4E2A\u610F\u601D\u5199\u6210\u8FD9\u53E5\u8BDD\u540E\u9762\u7684\u6587\u5B57\uFF1A\u4ED6\u8981\u8BF4\u7684\u4E8B\u3001\u8981\u63D0\u7684\u9700\u8981\u3001\u8981\u505A\u7684\u51B3\u5B9A\uFF0C\u4E0D\u662F\u4F60\u7684\u56DE\u7B54\u3001\u89E3\u91CA\u6216\u8BC4\u8BBA\u3002\u4ED6\u5199\u7684\u662F\u95EE\u53E5\u65F6\u4E5F\u4E0D\u8981\u56DE\u7B54\u5B83\uFF0C\u53EA\u7EED\u5199\u4ED6\u63A5\u4E0B\u6765\u4F1A\u6253\u7684\u5B57\uFF08\u8865\u5145\u7684\u6761\u4EF6\u3001\u8FFD\u95EE\u7684\u539F\u56E0\u3001\u8981\u8D34\u7684\u62A5\u9519\uFF09\u3002",
+  "\u53EA\u5199\u7F3A\u7684\u90A3\u90E8\u5206\u6587\u5B57\uFF0C\u4E0D\u590D\u8FF0\u4ED6\u5DF2\u7ECF\u5199\u8FC7\u7684\uFF0C\u4E0D\u52A0\u5F15\u53F7\u3001\u4E0D\u89E3\u91CA\uFF0C\u6700\u591A __MAX_PREDICTION__ \u5B57\u3002\u8FD9\u53E5\u8BDD\u5DF2\u7ECF\u5B8C\u6574\uFF0C\u5C31\u4EC0\u4E48\u90FD\u4E0D\u8F93\u51FA\u3002"
 ];
 function renderPrompt(maxPrediction) {
   return PROMPT_LINES.map((line) => line.replace("__MAX_PREDICTION__", String(maxPrediction))).join("\n");
@@ -866,11 +900,14 @@ async function streamPrediction(call, draft, signal, parts = {}, onDelta, budget
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
+  if (signal?.aborted) controller.abort();
   let timer = null;
   const expired = new Promise((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new Error(`no answer within ${timeoutMs} ms`));
+      const error = new Error(`no answer within ${timeoutMs} ms`);
+      error.name = "TimeoutError";
+      reject(error);
     }, timeoutMs);
   });
   const chunks = [];
@@ -904,7 +941,7 @@ async function streamPrediction(call, draft, signal, parts = {}, onDelta, budget
 
 // src/host/predictor.js
 var EFFORT_CANDIDATES = ["minimal", "low", void 0];
-var CALL_CONFIG = { maxTokens: 0, temperature: 0.7 };
+var CALL_CONFIG = { temperature: 0.7 };
 function tokenBudget(chars) {
   return Math.max(240, Math.ceil(chars * 2.4));
 }
@@ -916,10 +953,11 @@ function settingsOf(configured) {
     maxDraft: Number.isFinite(source2.maxDraftChars) ? source2.maxDraftChars : void 0,
     maxPrediction: Number.isFinite(source2.maxPredictionChars) ? source2.maxPredictionChars : void 0,
     timeoutMs: Number.isFinite(source2.callTimeoutMs) ? source2.callTimeoutMs : void 0,
-    maxTokens: "auto",
+    maxTokens: Number.isFinite(source2.maxTokens) && source2.maxTokens > 0 ? source2.maxTokens : void 0,
     temperature: Number.isFinite(source2.temperature) ? source2.temperature : CALL_CONFIG.temperature,
     memoryMessages: Number.isFinite(source2.conversationMessages) ? source2.conversationMessages : void 0,
-    memoryLimit: Number.isFinite(source2.memoryLimit) ? source2.memoryLimit : void 0
+    memoryLimit: Number.isFinite(source2.memoryLimit) ? source2.memoryLimit : void 0,
+    messageChars: Number.isFinite(source2.conversationMessageChars) ? source2.conversationMessageChars : void 0
   };
 }
 function resolveModel(selection, override, configured) {
@@ -934,7 +972,8 @@ function resolveModel(selection, override, configured) {
   return { provider: "unknown", model: "unknown" };
 }
 function isAbort(error) {
-  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+  const name2 = error && typeof error === "object" ? error.name : void 0;
+  return name2 === "AbortError" || name2 === "TimeoutError";
 }
 function describe(error) {
   return String(error instanceof Error ? error.message : error);
@@ -951,13 +990,13 @@ function pluginFacts(route, memoryUsed, configured) {
   return [
     `\u540D\u5B57\uFF1A\u7075\u7280\uFF08dsh-telepathy\uFF09\uFF0CDSH \u8F93\u5165\u6846\u91CC\u7684\u7EED\u5199\u9884\u6D4B\u3002`,
     `\u957F\u671F\u8BB0\u5FC6\uFF1A\u6700\u591A ${settings.memoryLimit ?? CONTEXT_LIMITS.memoryLines} \u884C\uFF0C\u672C\u6B21\u8BFB\u5230 ${memoryUsed} \u884C\u3002`,
-    `\u4F1A\u8BDD\u4E0A\u4E0B\u6587\uFF1A\u6700\u8FD1 ${settings.memoryMessages ?? CONTEXT_LIMITS.messages} \u6761\u6D88\u606F\uFF0C\u6BCF\u6761\u6700\u591A ${CONTEXT_LIMITS.messageChars} \u5B57\u3002`,
+    `\u4F1A\u8BDD\u4E0A\u4E0B\u6587\uFF1A\u6700\u8FD1 ${settings.memoryMessages ?? CONTEXT_LIMITS.messages} \u6761\u6D88\u606F\uFF0C\u6BCF\u6761\u6700\u591A ${settings.messageChars ?? CONTEXT_LIMITS.messageChars} \u5B57\u3002`,
     `\u8BB0\u5FC6\u6765\u6E90\uFF1ASQLite \u8BB0\u5FC6\u5E93\u3001*.memory.md\u3001JSONL \u4E09\u79CD\u3002`,
     `\u7EED\u5199\u4E0A\u9650 ${settings.maxPrediction ?? LIMITS.maxPrediction} \u5B57\uFF1B\u8349\u7A3F\u5C11\u4E8E ${settings.minDraft ?? LIMITS.minDraft} \u5B57\u4E0D\u9884\u6D4B\u3002`,
     `\u5F53\u524D\u6A21\u578B\uFF1A${model}\u3002`
   ];
 }
-async function predict(ctx, { draft, model, history = [], conversation = [], memory = [], onDelta, debug: verbose = false }, configured) {
+async function predict(ctx, { draft, model, history = [], conversation = [], memory = [], onDelta, signal, debug: verbose = false }, configured) {
   const settings = settingsOf(configured);
   const started = Date.now();
   let lastError = "";
@@ -981,19 +1020,22 @@ async function predict(ctx, { draft, model, history = [], conversation = [], mem
   };
   for (const effort of EFFORT_CANDIDATES) {
     debug.effort = effort;
-    const budget = Number.isFinite(configured?.maxTokens) && configured.maxTokens > 0 ? configured.maxTokens : tokenBudget(settings.maxPrediction ?? 120);
+    const budget = settings.maxTokens ?? tokenBudget(settings.maxPrediction ?? LIMITS.maxPrediction);
     let prepared;
     try {
       prepared = await ctx.llm.prepareCall({ maxTokens: budget, temperature: settings.temperature, ...route, reasoningEffort: effort });
     } catch (error) {
-      if (!isAbort(error)) continue;
+      if (!isAbort(error)) {
+        lastError = describe(error);
+        continue;
+      }
       return { prediction: "", ms: Date.now() - started, debug: { ...debug, error: describe(error) } };
     }
     try {
       const { text, finish: finish2 } = await streamPrediction(
         prepared,
         draft,
-        void 0,
+        signal,
         { history, facts, conversation, memory, maxPrediction: settings.maxPrediction },
         onDelta,
         { timeoutMs: settings.timeoutMs }
@@ -1002,7 +1044,10 @@ async function predict(ctx, { draft, model, history = [], conversation = [], mem
       const prediction = cleanPrediction(text, draft, { maxPrediction: settings.maxPrediction });
       return prediction === "" ? { prediction: "", ms: Date.now() - started, debug: { ...debug, reason: "nothing to add" } } : { prediction, ms: Date.now() - started, debug };
     } catch (error) {
-      if (!isAbort(error)) continue;
+      if (!isAbort(error)) {
+        lastError = describe(error);
+        continue;
+      }
       return { prediction: "", ms: Date.now() - started, debug: { ...debug, error: describe(error) } };
     }
   }
@@ -1046,12 +1091,19 @@ var PredictionRunner = class {
 };
 
 // src/host/routes.js
-var HOST_BOOT = String(Date.now());
 function memoryOverride(body) {
   if (body?.debug !== true || !Array.isArray(body?.memory)) return void 0;
   return body.memory.filter((line) => typeof line === "string" && line.trim() !== "").slice(0, 48);
 }
+async function readJsonSafe(req) {
+  try {
+    return await readJson(req);
+  } catch {
+    return {};
+  }
+}
 function createRoutes(state) {
+  const hostBoot = String(Date.now());
   return [
     /** Liveness, the model route in use, and whether a client entry ever mounted. */
     {
@@ -1070,19 +1122,22 @@ function createRoutes(state) {
         } catch {
           memoryLines = 0;
         }
+        const model = route && route.provider !== "unknown" && route.model !== "unknown" ? { provider: route.provider, model: route.model } : null;
         writeJson(res, 200, {
           ok: true,
           plugin: state.name,
           version: state.version,
-          hostBoot: HOST_BOOT,
-          model: route === void 0 ? null : { provider: route.provider, model: route.model },
+          hostBoot,
+          model,
           pinnedModel: typeof state.config?.model === "string" ? state.config.model : null,
           memoryLines,
           /** What the composer needs to behave like this config: the client reads it once per mount. */
           client: {
             debounceMs: state.config?.debounceMs,
             minDraftChars: state.config?.minDraftChars,
-            maxPredictionChars: state.config?.maxPredictionChars
+            maxPredictionChars: state.config?.maxPredictionChars,
+            historyMessages: state.config?.historyMessages,
+            historyChars: state.config?.historyChars
           },
           clientMounts: state.mounts.length,
           lastMount: state.mounts.at(-1) ?? null,
@@ -1097,7 +1152,7 @@ function createRoutes(state) {
       path: ROUTES.diag,
       handler: async (req, res) => {
         if (req.method === "POST") {
-          const body = await readJson(req);
+          const body = await readJsonSafe(req);
           state.diagnostics.push({ at: Date.now(), ...body && typeof body === "object" ? body : {} });
           if (state.diagnostics.length > 40) state.diagnostics.splice(0, state.diagnostics.length - 40);
           writeJson(res, 200, { ok: true, count: state.diagnostics.length });
@@ -1111,7 +1166,7 @@ function createRoutes(state) {
       kind: "exact",
       path: ROUTES.ping,
       handler: async (req, res) => {
-        const body = await readJson(req);
+        const body = await readJsonSafe(req);
         state.mounts.push({
           at: Date.now(),
           sessionId: typeof body?.sessionId === "string" ? body.sessionId : null
@@ -1139,7 +1194,10 @@ function createRoutes(state) {
             draft,
             sessionId: typeof body?.sessionId === "string" ? body.sessionId : void 0,
             model: normalizeModel(body?.model),
-            history: normalizeHistory(body?.history),
+            history: normalizeHistory(body?.history, {
+              max: state.config?.historyMessages,
+              chars: state.config?.historyChars
+            }),
             memory: memoryOverride(body),
             debug: body?.debug === true
           });
@@ -1158,12 +1216,19 @@ function createRoutes(state) {
       kind: "exact",
       path: ROUTES.stream,
       handler: async (req, res) => {
-        res.writeHead(200, {
-          "content-type": "text/event-stream; charset=utf-8",
-          "cache-control": "no-cache, no-transform",
-          connection: "keep-alive",
-          "x-accel-buffering": "no"
-        });
+        try {
+          res.writeHead(200, {
+            "content-type": "text/event-stream; charset=utf-8",
+            "cache-control": "no-cache, no-transform",
+            connection: "keep-alive",
+            "x-accel-buffering": "no"
+          });
+        } catch {
+          return;
+        }
+        const abort = new AbortController();
+        const onClose = () => abort.abort();
+        res.on?.("close", onClose);
         let open = true;
         const send = (event, data) => {
           if (!open) return;
@@ -1200,15 +1265,20 @@ data: ${JSON.stringify(data)}
             draft,
             sessionId: typeof body?.sessionId === "string" ? body.sessionId : void 0,
             model: normalizeModel(body?.model),
-            history: normalizeHistory(body?.history),
+            history: normalizeHistory(body?.history, {
+              max: state.config?.historyMessages,
+              chars: state.config?.historyChars
+            }),
             memory: memoryOverride(body),
-            onDelta
+            onDelta,
+            signal: abort.signal
           });
           if (pending !== "") send("delta", { text: pending });
           send("done", result);
         } catch (error) {
           send("done", { prediction: "", ms: 0, error: String(error?.message ?? error) });
         } finally {
+          res.off?.("close", onClose);
           open = false;
           try {
             res.end();
@@ -1265,7 +1335,10 @@ function apply(ctx, config = {}) {
   state.runner = build(state.config);
   const refresh = () => {
     const editor = ctx.get("configEditor");
-    const row = editor?.configuration?.().find?.((item) => item?.entry?.options?.id === name);
+    const row = editor?.configuration?.().find?.((item) => {
+      const id = item?.entry?.options?.id;
+      return id === name || typeof id === "string" && id.endsWith(`/${name}`);
+    });
     const raw = row?.entry?.options?.config;
     if (raw === void 0) return;
     const next = resolveConfig(raw);
@@ -1277,7 +1350,7 @@ function apply(ctx, config = {}) {
   ctx.effect(() => {
     const disposers = [
       ctx.on("settings/document-updated", (namespace) => {
-        if (namespace === name) refresh();
+        if (typeof namespace === "string" && (namespace === name || namespace.endsWith(`/${name}`))) refresh();
       }),
       ctx.on("app-boot/config-reload", () => refresh())
     ];

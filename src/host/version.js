@@ -3,8 +3,8 @@
  *
  * Resolved from package.json at load time so `status` can never drift from the
  * thing that is actually installed (a hardcoded string already lied once).
- * esbuild inlines the JSON import in the dist bundle; running from `src/` hits
- * the same file two directories up.
+ * `createRequire` resolves it relative to this module, so the same two-up path
+ * works from `src/host/` and from the bundled `dist/host/index.js`.
  */
 import { createRequire } from 'node:module'
 

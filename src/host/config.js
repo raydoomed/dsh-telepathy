@@ -8,6 +8,7 @@
  */
 import z from '@deepseek-ai/schemastery'
 import { DEFAULT_QUOTA, parseQuota } from '../shared/lexicon.js'
+import { LIMITS } from '../shared/protocol.js'
 
 /** Values used when the user has not configured a field. */
 export const DEFAULT_CONFIG = {
@@ -30,17 +31,17 @@ export const DEFAULT_CONFIG = {
   /** How much of one conversation message is kept. */
   conversationMessageChars: 400,
   /** Drafts shorter than this never reach the model. */
-  minDraftChars: 4,
+  minDraftChars: LIMITS.minDraft,
   /** A pasted draft is clipped to its tail of this length. */
-  maxDraftChars: 4000,
+  maxDraftChars: LIMITS.maxDraft,
   /** A hint longer than this is not a hint. */
-  maxPredictionChars: 120,
+  maxPredictionChars: LIMITS.maxPrediction,
   /** Earlier sentences the client saw the user finish on this page. */
-  historyMessages: 3,
+  historyMessages: LIMITS.historyMessages,
   /** How much of one earlier sentence is kept. */
-  historyChars: 200,
+  historyChars: LIMITS.historyChars,
   /** One completion attempt never runs longer than this. */
-  callTimeoutMs: 12000,
+  callTimeoutMs: LIMITS.callTimeoutMs,
   /** 0 means: derive it from maxPredictionChars, so nobody has to convert tokens by hand. */
   maxTokens: 0,
   /** Sampling temperature for the continuation. */
@@ -80,9 +81,9 @@ function unwrap(value) {
   return value !== null && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value
 }
 
-function finiteNumber(value, fallback, { min = 0 } = {}) {
+function finiteNumber(value, fallback, { min = 0, max = Number.POSITIVE_INFINITY } = {}) {
   const number = Number(unwrap(value))
-  return Number.isFinite(number) && number >= min ? number : fallback
+  return Number.isFinite(number) && number >= min && number <= max ? number : fallback
 }
 
 /**
@@ -102,27 +103,30 @@ export function resolveConfig(config) {
     model: typeof model === 'string' ? model : DEFAULT_CONFIG.model,
     memoryDb: typeof memoryDb === 'string' ? memoryDb : DEFAULT_CONFIG.memoryDb,
     memoryPaths: Array.isArray(paths) ? paths.filter((path) => typeof path === 'string' && path !== '') : [],
-    memoryLimit: Math.trunc(finiteNumber(pick('memoryLimit'), DEFAULT_CONFIG.memoryLimit, { min: 1 })),
-    memoryLineChars: Math.trunc(finiteNumber(pick('memoryLineChars'), DEFAULT_CONFIG.memoryLineChars, { min: 20 })),
-    memoryCacheMs: Math.trunc(finiteNumber(pick('memoryCacheMs'), DEFAULT_CONFIG.memoryCacheMs, { min: 0 })),
+    memoryLimit: Math.trunc(finiteNumber(pick('memoryLimit'), DEFAULT_CONFIG.memoryLimit, { min: 1, max: 200 })),
+    memoryLineChars: Math.trunc(finiteNumber(pick('memoryLineChars'), DEFAULT_CONFIG.memoryLineChars, { min: 20, max: 2000 })),
+    memoryCacheMs: Math.trunc(finiteNumber(pick('memoryCacheMs'), DEFAULT_CONFIG.memoryCacheMs, { min: 0, max: 3_600_000 })),
     quota: parseQuota(typeof quota === 'string' ? quota : DEFAULT_CONFIG.quota),
     conversationMessages: Math.trunc(
-      finiteNumber(pick('conversationMessages'), DEFAULT_CONFIG.conversationMessages, { min: 0 }),
+      finiteNumber(pick('conversationMessages'), DEFAULT_CONFIG.conversationMessages, { min: 0, max: 100 }),
     ),
     conversationMessageChars: Math.trunc(
-      finiteNumber(pick('conversationMessageChars'), DEFAULT_CONFIG.conversationMessageChars, { min: 20 }),
+      finiteNumber(pick('conversationMessageChars'), DEFAULT_CONFIG.conversationMessageChars, { min: 20, max: 4000 }),
     ),
-    minDraftChars: Math.trunc(finiteNumber(pick('minDraftChars'), DEFAULT_CONFIG.minDraftChars, { min: 1 })),
-    maxDraftChars: Math.trunc(finiteNumber(pick('maxDraftChars'), DEFAULT_CONFIG.maxDraftChars, { min: 20 })),
+    minDraftChars: Math.trunc(finiteNumber(pick('minDraftChars'), DEFAULT_CONFIG.minDraftChars, { min: 1, max: 1000 })),
+    maxDraftChars: Math.trunc(finiteNumber(pick('maxDraftChars'), DEFAULT_CONFIG.maxDraftChars, { min: 20, max: 100_000 })),
     maxPredictionChars: Math.trunc(
-      finiteNumber(pick('maxPredictionChars'), DEFAULT_CONFIG.maxPredictionChars, { min: 8 }),
+      finiteNumber(pick('maxPredictionChars'), DEFAULT_CONFIG.maxPredictionChars, { min: 8, max: 1000 }),
     ),
-    historyMessages: Math.trunc(finiteNumber(pick('historyMessages'), DEFAULT_CONFIG.historyMessages, { min: 0 })),
-    historyChars: Math.trunc(finiteNumber(pick('historyChars'), DEFAULT_CONFIG.historyChars, { min: 20 })),
-    callTimeoutMs: Math.trunc(finiteNumber(pick('callTimeoutMs'), DEFAULT_CONFIG.callTimeoutMs, { min: 500 })),
-    maxTokens: Math.trunc(finiteNumber(pick('maxTokens'), DEFAULT_CONFIG.maxTokens, { min: 0 })),
-    temperature: finiteNumber(pick('temperature'), DEFAULT_CONFIG.temperature, { min: 0 }),
+    historyMessages: Math.trunc(finiteNumber(pick('historyMessages'), DEFAULT_CONFIG.historyMessages, { min: 0, max: 50 })),
+    historyChars: Math.trunc(finiteNumber(pick('historyChars'), DEFAULT_CONFIG.historyChars, { min: 20, max: 2000 })),
+    callTimeoutMs: Math.trunc(finiteNumber(pick('callTimeoutMs'), DEFAULT_CONFIG.callTimeoutMs, { min: 500, max: 120_000 })),
+    maxTokens: Math.trunc(finiteNumber(pick('maxTokens'), DEFAULT_CONFIG.maxTokens, { min: 0, max: 100_000 })),
+    temperature: finiteNumber(pick('temperature'), DEFAULT_CONFIG.temperature, { min: 0, max: 2 }),
     // Old patches may still say 280: lift them instead of rejecting the boot.
-    debounceMs: Math.max(1000, Math.trunc(finiteNumber(pick('debounceMs'), DEFAULT_CONFIG.debounceMs, { min: 0 }))),
+    debounceMs: Math.max(
+      1000,
+      Math.trunc(finiteNumber(pick('debounceMs'), DEFAULT_CONFIG.debounceMs, { min: 0, max: 60_000 })),
+    ),
   }
 }

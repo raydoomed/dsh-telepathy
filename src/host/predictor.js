@@ -15,7 +15,7 @@ const EFFORT_CANDIDATES = ['minimal', 'low', undefined]
 
 /** Mirrors DEFAULT_CONFIG.temperature in `config.js`: guessing intent needs
  *  sampling room, and 0.2 only ever reproduced the most literal next words. */
-const CALL_CONFIG = { maxTokens: 0, temperature: 0.7 }
+const CALL_CONFIG = { temperature: 0.7 }
 
 /** Rough token budget for a continuation of `chars` characters: Chinese runs about two tokens a character, plus a little room for the model's own preamble. */
 function tokenBudget(chars) {
@@ -31,10 +31,11 @@ function settingsOf(configured) {
     maxDraft: Number.isFinite(source.maxDraftChars) ? source.maxDraftChars : undefined,
     maxPrediction: Number.isFinite(source.maxPredictionChars) ? source.maxPredictionChars : undefined,
     timeoutMs: Number.isFinite(source.callTimeoutMs) ? source.callTimeoutMs : undefined,
-    maxTokens: 'auto',
+    maxTokens: Number.isFinite(source.maxTokens) && source.maxTokens > 0 ? source.maxTokens : undefined,
     temperature: Number.isFinite(source.temperature) ? source.temperature : CALL_CONFIG.temperature,
     memoryMessages: Number.isFinite(source.conversationMessages) ? source.conversationMessages : undefined,
     memoryLimit: Number.isFinite(source.memoryLimit) ? source.memoryLimit : undefined,
+    messageChars: Number.isFinite(source.conversationMessageChars) ? source.conversationMessageChars : undefined,
   }
 }
 
@@ -58,7 +59,10 @@ export function resolveModel(selection, override, configured) {
 
 /** A cancelled or timed-out attempt is not something another effort can fix. */
 function isAbort(error) {
-  return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')
+  // Name, not instanceof: a DOMException from the fetch/stream abort is not an
+  // Error in every realm, and a cross-realm error never is.
+  const name = error && typeof error === 'object' ? error.name : undefined
+  return name === 'AbortError' || name === 'TimeoutError'
 }
 
 function describe(error) {
@@ -87,7 +91,7 @@ export function pluginFacts(route, memoryUsed, configured) {
   return [
     `名字：灵犀（dsh-telepathy），DSH 输入框里的续写预测。`,
     `长期记忆：最多 ${settings.memoryLimit ?? CONTEXT_LIMITS.memoryLines} 行，本次读到 ${memoryUsed} 行。`,
-    `会话上下文：最近 ${settings.memoryMessages ?? CONTEXT_LIMITS.messages} 条消息，每条最多 ${CONTEXT_LIMITS.messageChars} 字。`,
+    `会话上下文：最近 ${settings.memoryMessages ?? CONTEXT_LIMITS.messages} 条消息，每条最多 ${settings.messageChars ?? CONTEXT_LIMITS.messageChars} 字。`,
     `记忆来源：SQLite 记忆库、*.memory.md、JSONL 三种。`,
     `续写上限 ${settings.maxPrediction ?? LIMITS.maxPrediction} 字；草稿少于 ${settings.minDraft ?? LIMITS.minDraft} 字不预测。`,
     `当前模型：${model}。`,
@@ -102,7 +106,7 @@ export function pluginFacts(route, memoryUsed, configured) {
  * @param params  { draft, model, history, conversation, memory, onDelta, debug }
  * @returns       { prediction, ms, debug }
  */
-export async function predict(ctx, { draft, model, history = [], conversation = [], memory = [], onDelta, debug: verbose = false }, configured) {
+export async function predict(ctx, { draft, model, history = [], conversation = [], memory = [], onDelta, signal, debug: verbose = false }, configured) {
   const settings = settingsOf(configured)
   const started = Date.now()
   let lastError = ''
@@ -129,14 +133,15 @@ export async function predict(ctx, { draft, model, history = [], conversation = 
 
   for (const effort of EFFORT_CANDIDATES) {
     debug.effort = effort
-    const budget = Number.isFinite(configured?.maxTokens) && configured.maxTokens > 0
-    ? configured.maxTokens
-    : tokenBudget(settings.maxPrediction ?? 120)
-  let prepared
+    const budget = settings.maxTokens ?? tokenBudget(settings.maxPrediction ?? LIMITS.maxPrediction)
+    let prepared
     try {
       prepared = await ctx.llm.prepareCall({ maxTokens: budget, temperature: settings.temperature, ...route, reasoningEffort: effort })
     } catch (error) {
-      if (!isAbort(error)) continue
+      if (!isAbort(error)) {
+        lastError = describe(error)
+        continue
+      }
       return { prediction: '', ms: Date.now() - started, debug: { ...debug, error: describe(error) } }
     }
 
@@ -144,18 +149,21 @@ export async function predict(ctx, { draft, model, history = [], conversation = 
       const { text, finish } = await streamPrediction(
         prepared,
         draft,
-        undefined,
+        signal,
         { history, facts, conversation, memory, maxPrediction: settings.maxPrediction },
         onDelta,
         { timeoutMs: settings.timeoutMs },
       )
       debug.finish = finish && typeof finish === 'object' ? finish.kind : undefined
-        const prediction = cleanPrediction(text, draft, { maxPrediction: settings.maxPrediction })
+      const prediction = cleanPrediction(text, draft, { maxPrediction: settings.maxPrediction })
       return prediction === ''
         ? { prediction: '', ms: Date.now() - started, debug: { ...debug, reason: 'nothing to add' } }
         : { prediction, ms: Date.now() - started, debug }
     } catch (error) {
-      if (!isAbort(error)) continue
+      if (!isAbort(error)) {
+        lastError = describe(error)
+        continue
+      }
       return { prediction: '', ms: Date.now() - started, debug: { ...debug, error: describe(error) } }
     }
   }

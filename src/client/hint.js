@@ -416,6 +416,13 @@ export function createHint(React, store, resolveSessionId) {
 
       const schedule = () => {
         if (scheduled) return
+        // Steady state: the row is still hosted by the card this effect padded.
+        // A different card means the row moved, and only re-running apply can
+        // follow it; the old card may stay connected while that happens.
+        if (card !== null && card.isConnected) {
+          const hosted = hostRef.current === null ? null : hostRef.current.closest('[data-composer-card]')
+          if (hosted === null || hosted === card) return
+        }
         scheduled = true
         const run = () => {
           scheduled = false

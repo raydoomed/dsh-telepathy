@@ -55,7 +55,12 @@ export function apply(ctx, config = {}) {
    */
   const refresh = () => {
     const editor = ctx.get('configEditor')
-    const row = editor?.configuration?.().find?.((item) => item?.entry?.options?.id === name)
+    // The loader normally registers the bundle name as the id, but older hosts
+    // prefix it; the settings page already tolerates that, so this does too.
+    const row = editor?.configuration?.().find?.((item) => {
+      const id = item?.entry?.options?.id
+      return id === name || (typeof id === 'string' && id.endsWith(`/${name}`))
+    })
     const raw = row?.entry?.options?.config
     if (raw === undefined) return
     const next = resolveConfig(raw)
@@ -68,7 +73,8 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => {
     const disposers = [
       ctx.on('settings/document-updated', (namespace) => {
-        if (namespace === name) refresh()
+        // Same prefix tolerance as the configuration() lookup below.
+        if (typeof namespace === 'string' && (namespace === name || namespace.endsWith(`/${name}`))) refresh()
       }),
       ctx.on('app-boot/config-reload', () => refresh()),
     ]

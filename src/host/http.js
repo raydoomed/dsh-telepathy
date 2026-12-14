@@ -13,30 +13,46 @@ export function readJson(req, limit = LIMITS.bodyBytes) {
   return new Promise((resolve, reject) => {
     const parts = []
     let size = 0
+    let settled = false
+    const fail = (error) => {
+      if (settled) return
+      settled = true
+      reject(error)
+    }
     req.on('data', (chunk) => {
+      if (settled) return
       size += chunk.length
       if (size > limit) {
-        reject(new Error('body too large'))
+        fail(new Error('body too large'))
         req.destroy()
         return
       }
       parts.push(chunk)
     })
     req.on('end', () => {
+      if (settled) return
+      settled = true
       try {
         resolve(JSON.parse(Buffer.concat(parts).toString('utf8') || '{}'))
       } catch (error) {
         reject(error)
       }
     })
-    req.on('error', reject)
+    // A client that goes away mid-body must settle this promise too, or the
+    // route handler waits forever.
+    req.on('aborted', () => fail(new Error('request aborted')))
+    req.on('error', fail)
   })
 }
 
 export function writeJson(res, status, payload) {
   const body = JSON.stringify(payload)
-  res.writeHead(status, { ...JSON_HEADERS, 'content-length': Buffer.byteLength(body) })
-  res.end(body)
+  try {
+    res.writeHead(status, { ...JSON_HEADERS, 'content-length': Buffer.byteLength(body) })
+    res.end(body)
+  } catch {
+    // The client may be gone already; a closed socket is not a route error.
+  }
 }
 
 /**

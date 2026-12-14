@@ -26,6 +26,9 @@ export function createStore(options = {}) {
   /** Draft gate, mirrored from the host config through /status. */
   let minDraft = LIMITS.minDraft
   let maxPrediction = LIMITS.maxPrediction
+  /** How many finished sentences steer the next hint, and how much of each. */
+  let historyMax = LIMITS.historyMessages
+  let historyChars = LIMITS.historyChars
 
   const listeners = new Set()
   let prediction = ''
@@ -133,7 +136,13 @@ export function createStore(options = {}) {
       })
       if (controller !== current) return
       // Older hosts, proxies that buffer, or a body-less response: one shot.
+      // The unused body is cancelled first; an unread stream holds its socket.
       if (!response.ok || !response.body || typeof response.body.getReader !== 'function') {
+        try {
+          await response.body?.cancel?.()
+        } catch {
+          // Nothing to release.
+        }
         await requestOnce(draft, current)
         return
       }
@@ -174,18 +183,30 @@ export function createStore(options = {}) {
     if (Number.isFinite(settings.maxPredictionChars) && settings.maxPredictionChars >= 8) {
       maxPrediction = settings.maxPredictionChars
     }
+    if (Number.isFinite(settings.historyMessages) && settings.historyMessages >= 0) {
+      historyMax = Math.trunc(settings.historyMessages)
+    }
+    if (Number.isFinite(settings.historyChars) && settings.historyChars >= 1) {
+      historyChars = Math.trunc(settings.historyChars)
+    }
   }
 
   /** Is the answer still about what the user is typing right now? */
   function stillRelevant(draft) {
     const current = lastDraft.trimEnd()
-    return current === draft || current.startsWith(draft)
+    // A long draft is clipped to its tail before it is sent, so the current
+    // text can also END with the requested draft, not only start with it.
+    return current === draft || current.startsWith(draft) || current.endsWith(draft)
   }
 
   /** Apply one SSE frame; returns false when the stream should stop. */
   function applyFrame(frame, draft, current) {
     if (controller !== current) return false
     if (!stillRelevant(draft)) return false
+    // The user may have typed past the draft this request was made for. The
+    // guess is still useful, but only the part not already on screen: clean it
+    // against the live draft, not against the one it was asked about.
+    const live = lastDraft.trimEnd()
     const line = frame.split('\n').find((candidate) => candidate.startsWith('data: '))
     if (line === undefined) return true
     let payload
@@ -197,11 +218,11 @@ export function createStore(options = {}) {
     if (typeof payload?.text === 'string') {
       // Partial text is cleaned the same way as the final answer, so a frame
       // can never paint quotes or a repeated prefix.
-      prediction = cleanPrediction(payload.text, draft, { maxPrediction })
+      prediction = cleanPrediction(payload.text, live, { maxPrediction })
       emit()
     }
     if (typeof payload?.prediction === 'string') {
-      prediction = fitToLimit(payload.prediction, maxPrediction)
+      prediction = cleanPrediction(payload.prediction, live, { maxPrediction })
       emit()
     }
     return true
@@ -219,8 +240,7 @@ export function createStore(options = {}) {
       while (cut > -1) {
         const frame = buffer.slice(0, cut)
         buffer = buffer.slice(cut + 2)
-        applyFrame(frame, draft, current)
-        if (controller !== current) {
+        if (!applyFrame(frame, draft, current)) {
           void reader.cancel().catch(() => {})
           return
         }
@@ -269,8 +289,8 @@ export function createStore(options = {}) {
       // not something they said, so it must never reach the prompt.
       const sending = phase === 'submitting' || phase === 'sending'
       if (trimmed === '' && sending && lastDraft.trim().length >= 8) {
-        const finished = lastDraft.trim().slice(0, LIMITS.historyChars)
-        history = [...history, finished].slice(-LIMITS.historyMessages)
+        const finished = lastDraft.trim().slice(0, historyChars)
+        history = historyMax === 0 ? [] : [...history, finished].slice(-historyMax)
       }
       lastDraft = raw
       if (trimmed !== draftAtRequest) {

@@ -10,7 +10,7 @@
  * Every read is bounded and cached: a prediction must never wait on a slow
  * filesystem or a huge transcript.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -24,6 +24,28 @@ export const CONTEXT_LIMITS = {
   memoryLines: 12,
   memoryLineChars: 200,
   cacheMs: 60_000,
+}
+
+/** One memory file is read whole, so a runaway log must not be: bytes first. */
+const MEMORY_FILE_MAX_BYTES = 256 * 1024
+/** A single memory read may spend this much on file text, however many match. */
+const MEMORY_READ_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * Read a text file only when it fits the per-file cap and the read's remaining
+ * byte budget. Memory files are other plugins' output: an unbounded sync read
+ * would block every session on the host loop.
+ */
+function readMemoryText(file, budget) {
+  try {
+    const size = statSync(file).size
+    if (size > MEMORY_FILE_MAX_BYTES || size > budget.left) return null
+    const source = readFileSync(file, 'utf8')
+    budget.left -= size
+    return source
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -354,6 +376,7 @@ export function readMemoryFiles(roots, options = {}) {
   const maxChars = options.chars ?? CONTEXT_LIMITS.memoryLineChars
   const records = []
   const visited = new Set()
+  const budget = { left: MEMORY_READ_MAX_BYTES }
   for (const root of roots) {
     for (const file of walkFiles(root.dir, root.depth)) {
       if (visited.has(file)) continue
@@ -361,12 +384,8 @@ export function readMemoryFiles(roots, options = {}) {
       const name = basename(file)
       // `_index.md` is the per-type table of contents, not a memory itself.
       if (!file.endsWith('.md') || !looksLikeMemoryFile(file) || name.startsWith('_') || /readme|changelog|license/i.test(name)) continue
-      let source
-      try {
-        source = readFileSync(file, 'utf8')
-      } catch {
-        continue
-      }
+      const source = readMemoryText(file, budget)
+      if (source === null) continue
       const type = basename(dirname(file)).toLowerCase() || 'memory'
       if (file.endsWith('.memory.md') || source.startsWith('---')) {
         const record = parseRecord(source)
@@ -402,16 +421,13 @@ export function readMemoryJsonl(roots, options = {}) {
   const fields = ['text', 'content', 'body', 'memory', 'note', 'value', 'summary']
   const records = []
   const visited = new Set()
+  const budget = { left: MEMORY_READ_MAX_BYTES }
   for (const root of roots) {
     for (const file of walkFiles(root.dir, root.depth)) {
       if (visited.has(file) || !file.endsWith('.jsonl')) continue
       visited.add(file)
-      let source
-      try {
-        source = readFileSync(file, 'utf8')
-      } catch {
-        continue
-      }
+      const source = readMemoryText(file, budget)
+      if (source === null) continue
       for (const line of source.split('\n')) {
         const trimmed = line.trim()
         if (trimmed === '') continue
@@ -481,6 +497,7 @@ export function readMemory(rootDir = memoryRoot(), options = {}) {
 
   const records = []
   const seen = new Map()
+  const budget = { left: MEMORY_READ_MAX_BYTES }
   const keyOf = (body) => body.replace(/[\s\p{P}\p{S}]+/gu, '').toLowerCase()
   const MERGE_PREFIX = 600
   // Same fact recorded twice: identical after stripping punctuation, or one
@@ -488,7 +505,9 @@ export function readMemory(rootDir = memoryRoot(), options = {}) {
   // the same note). The longer copy wins, because it carries more of the fact.
   const add = (record) => {
     const key = keyOf(record.body)
-    const body = clipAtBoundary(record.body, maxChars, 'head')
+    // clipAtBoundary may keep one extra character for the ellipsis; the line
+    // budget is a hard ceiling, so give the clip one seat less.
+    const body = record.body.length <= maxChars ? record.body : clipAtBoundary(record.body, maxChars - 1, 'head')
     const hit = seen.get(key)
     if (hit !== undefined) {
       if (record.body.length > records[hit].body.length) records[hit] = { ...record, body }
@@ -527,8 +546,10 @@ export function readMemory(rootDir = memoryRoot(), options = {}) {
     }
     for (const file of files) {
       if (!file.endsWith('.memory.md')) continue
+      const source = readMemoryText(join(rootDir, type.name, file), budget)
+      if (source === null) continue
       try {
-        const record = parseRecord(readFileSync(join(rootDir, type.name, file), 'utf8'))
+        const record = parseRecord(source)
         if (!record || record.meta.retired === 'true') continue
         add({ type: type.name, priority: scoreOf(record.meta.priority), body: record.body })
       } catch {
@@ -597,12 +618,22 @@ export function readMemory(rootDir = memoryRoot(), options = {}) {
     take(record)
   }
 
-  // Only one type left on disk: the cap would leave slots empty, so relax it.
+  // Only one type is left unclaimed: the cap would leave slots empty for no
+  // one's benefit, so relax it. With two or more types waiting, the cap is the
+  // point and the empty slots stay empty.
+  const leftTypes = new Set()
   for (const record of records) {
-    if (picked.length >= limit) break
     if (taken.has(record)) continue
-    taken.add(record)
-    take(record)
+    leftTypes.add(record.type)
+    if (leftTypes.size > 1) break
+  }
+  if (leftTypes.size <= 1) {
+    for (const record of records) {
+      if (picked.length >= limit) break
+      if (taken.has(record)) continue
+      taken.add(record)
+      take(record)
+    }
   }
 
   return picked.slice(0, limit)

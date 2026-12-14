@@ -22,13 +22,15 @@ export const LIMITS = {
   /** Longer drafts are clipped; the tail is what a continuation depends on. */
   maxDraft: 4000,
   /** A hint longer than this is not a hint. */
-  maxPrediction: 120,
+  maxPrediction: 400,
   /** A single completion attempt never runs longer than this. */
   callTimeoutMs: 12000,
   /** How many earlier messages steer the continuation. */
   historyMessages: 3,
   /** How much of one earlier message is kept. */
   historyChars: 200,
+  /** Largest request body the routes accept, in bytes. */
+  bodyBytes: 256 * 1024,
 }
 
 /**
